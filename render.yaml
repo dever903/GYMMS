@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm install && npm run prisma:generate --workspace=apps/api && npm run build --workspace=apps/api
+    buildCommand: npm install --include=dev && npm run prisma:generate --workspace=apps/api && npm run build --workspace=apps/api
     startCommand: npm run start --workspace=apps/api
     healthCheckPath: /api/health
     envVars:
