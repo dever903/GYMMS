@@ -1,0 +1,16 @@
+{
+  "extends": "next/core-web-vitals",
+  "rules": {
+    "no-restricted-syntax": [
+      "warn",
+      {
+        "selector": "Literal[value=/100vh/]",
+        "message": "Avoid raw 100vh. Use 100dvh or svh instead (see RESPONSIVE_RULES.md)."
+      },
+      {
+        "selector": "Literal[value=/w-\\[(?:4[0-9]{2}|[5-9][0-9]{2}|[0-9]{4,})px\\]/]",
+        "message": "Avoid fixed px widths over 400px. Use min(100%, ...) or --container-max."
+      }
+    ]
+  }
+}

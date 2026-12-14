@@ -1,0 +1,295 @@
+'use client';
+
+import React, { useState } from 'react';
+import Link from 'next/link';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Calendar, Pencil, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { AppShell } from '@/components/layout/AppShell';
+import { Avatar } from '@/components/ui/Avatar';
+import { Modal } from '@/components/ui/Modal';
+import { PhotoPreviewModal } from '@/components/ui/PhotoPreviewModal';
+import { EmptyState, Skeleton } from '@/components/ui/Status';
+import { apiFetch, ApiError } from '@/lib/api';
+import { addDaysToYmd, formatCurrency, formatDate, toIstDateInput } from '@/lib/format';
+import { hasModulePermission, useAuth } from '@/lib/auth-context';
+import { useToast } from '@/components/ui/Toast';
+
+interface RunningMemberRow {
+  id: string;
+  membershipId: string;
+  memberCode: string;
+  fullName: string;
+  phone: string;
+  photoUrl?: string | null;
+  planId: string;
+  planName: string;
+  durationDays: number;
+  startDate: string;
+  endDate: string;
+  daysLeft: number;
+  paidAmount: number;
+  dueAmount: number;
+}
+
+export default function RunningMembersPage() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const canEdit = hasModulePermission(user, 'members', 'edit');
+
+  const [search, setSearch] = useState('');
+  const [previewPhoto, setPreviewPhoto] = useState<{ src: string; name: string; subtitle?: string } | null>(null);
+
+  const [editTarget, setEditTarget] = useState<RunningMemberRow | null>(null);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const {
+    data: members = [],
+    isLoading: loading,
+    refetch: loadData,
+  } = useQuery({
+    queryKey: ['running-members'],
+    queryFn: async () => {
+      const res = await apiFetch<{ members: RunningMemberRow[] }>('/members/running');
+      return res.members || [];
+    },
+  });
+
+  const openEditDates = (m: RunningMemberRow) => {
+    setEditTarget(m);
+    setStartDate(toIstDateInput(m.startDate));
+    setEndDate(toIstDateInput(m.endDate));
+  };
+
+  const handleStartDateChange = (val: string) => {
+    setStartDate(val);
+    if (editTarget && val) {
+      setEndDate(addDaysToYmd(val, editTarget.durationDays || 30));
+    }
+  };
+
+  const handleSaveDates = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setSaving(true);
+    try {
+      await apiFetch(`/members/${editTarget.id}/memberships/${editTarget.membershipId}/dates`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          startDate,
+          endDate: endDate || undefined,
+        }),
+      });
+      toast({ title: 'Membership dates updated', variant: 'success' });
+      setEditTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['running-members'] });
+      queryClient.invalidateQueries({ queryKey: ['expired-members'] });
+      queryClient.invalidateQueries({ queryKey: ['members'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      loadData();
+    } catch (err) {
+      toast({
+        title: 'Update failed',
+        description: err instanceof ApiError ? err.message : undefined,
+        variant: 'error',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const filtered = members.filter((m) => {
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return (
+      m.fullName.toLowerCase().includes(q) ||
+      m.memberCode.toLowerCase().includes(q) ||
+      m.phone.toLowerCase().includes(q) ||
+      m.planName.toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <AppShell
+      title="Currently running"
+      subtitle="Active paid memberships with plan start and end dates"
+      actions={
+        <button
+          type="button"
+          onClick={() => loadData()}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          <span>Refresh</span>
+        </button>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by name, mobile, ID, or plan..."
+            className="w-full max-w-md rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3.5 py-2 text-sm text-[#CDB4DB] placeholder:text-[#8996AD]"
+          />
+          <span className="text-xs text-[#8996AD] tabular-nums">
+            {filtered.length} currently running
+          </span>
+        </div>
+
+        <div className="overflow-hidden rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942]">
+          {loading ? (
+            <div className="p-5 space-y-3">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="p-8">
+              <EmptyState
+                icon={CheckCircle2}
+                title="No currently running memberships"
+                description="Active memberships will appear here once assigned or paid."
+              />
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#CDB4DB]/[0.08] bg-[#151F35] text-xs text-[#8996AD]">
+                  <tr>
+                    <th className="px-4 py-3">Member</th>
+                    <th className="px-4 py-3">Plan</th>
+                    <th className="px-4 py-3">Start date</th>
+                    <th className="px-4 py-3">End date</th>
+                    <th className="px-4 py-3">Days left</th>
+                    <th className="px-4 py-3">Paid / Due</th>
+                    {canEdit && <th className="px-4 py-3 text-right">Edit dates</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                  {filtered.map((m) => (
+                    <tr key={m.membershipId} className="hover:bg-[#151F35]/60">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (m.photoUrl) {
+                                setPreviewPhoto({
+                                  src: m.photoUrl,
+                                  name: m.fullName,
+                                  subtitle: m.memberCode,
+                                });
+                              }
+                            }}
+                            className={m.photoUrl ? 'cursor-zoom-in shrink-0' : 'cursor-default shrink-0'}
+                          >
+                            <Avatar name={m.fullName} src={m.photoUrl} sizeClass="h-9 w-9" textClass="text-xs" />
+                          </button>
+                          <div>
+                            <Link href={`/members/${m.id}`} className="font-medium text-[#CDB4DB] hover:text-[#ffc8dd]">
+                              {m.fullName}
+                            </Link>
+                            <p className="font-mono text-xs text-[#8996AD]">
+                              {m.memberCode} · {m.phone}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium text-[#CDB4DB]">{m.planName}</td>
+                      <td className="px-4 py-3 text-xs text-[#CDB4DB] tabular-nums">{formatDate(m.startDate)}</td>
+                      <td className="px-4 py-3 text-xs text-[#CDB4DB] tabular-nums">{formatDate(m.endDate)}</td>
+                      <td className="px-4 py-3">
+                        <span className="inline-flex rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300 tabular-nums">
+                          {m.daysLeft} day{m.daysLeft === 1 ? '' : 's'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs tabular-nums">
+                        <span className="text-emerald-400 font-medium">{formatCurrency(m.paidAmount)}</span>
+                        {m.dueAmount > 0 && (
+                          <span className="ml-2 text-amber-300">Due {formatCurrency(m.dueAmount)}</span>
+                        )}
+                      </td>
+                      {canEdit && (
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openEditDates(m)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#CDB4DB]/[0.08] bg-[#151F35] px-2.5 py-1 text-xs text-[#CDB4DB] hover:border-[#ffc8dd]"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>Edit dates</span>
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title={`Edit membership dates · ${editTarget?.fullName || ''}`}
+        maxWidth="sm"
+      >
+        <form onSubmit={handleSaveDates} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-[#8996AD] mb-1">
+              Starting date *
+            </label>
+            <input
+              type="date"
+              required
+              value={startDate}
+              onChange={(e) => handleStartDateChange(e.target.value)}
+              className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#8996AD] mb-1">
+              Ending date (auto-calculated from {editTarget?.durationDays || 30}-day plan, editable)
+            </label>
+            <input
+              type="date"
+              required
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditTarget(null)}
+              className="rounded-lg border border-[#CDB4DB]/[0.08] px-4 py-2 text-xs text-[#CDB4DB]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ffc8dd] px-4 py-2 text-xs font-semibold text-[#0A1020]"
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              <span>{saving ? 'Saving...' : 'Save dates'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <PhotoPreviewModal
+        src={previewPhoto?.src ?? null}
+        name={previewPhoto?.name || ''}
+        subtitle={previewPhoto?.subtitle}
+        onClose={() => setPreviewPhoto(null)}
+      />
+    </AppShell>
+  );
+}

@@ -1,0 +1,1686 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ShieldCheck,
+  Building2,
+  Users,
+  Search,
+  Sliders,
+  HardDrive,
+  Database,
+  Mail,
+  History,
+  Settings,
+  LogOut,
+  Eye,
+  KeyRound,
+  Download,
+  RotateCcw,
+  AlertTriangle,
+  ExternalLink,
+  ArrowLeft,
+  Trash2,
+  Save,
+} from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { DateRangeFilter, DateRangeValue, getInitialDateRange } from '@/components/ui/DateRangeFilter';
+import { Modal } from '@/components/ui/Modal';
+import { StatusBadge } from '@/components/ui/Status';
+import { useToast } from '@/components/ui/Toast';
+import { formatCurrency, formatDate, formatDateTime } from '@/lib/format';
+import { useMotionPrefs, useScrollProgress } from '@/lib/motion-prefs';
+
+const SA_TOKEN_KEY = 'gymos_superadmin_token';
+
+type TabKey =
+  | 'overview'
+  | 'gyms'
+  | 'owners'
+  | 'search'
+  | 'features'
+  | 'storage'
+  | 'backups'
+  | 'mail'
+  | 'audit'
+  | 'settings';
+
+const NAV: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { key: 'overview', label: 'Overview', icon: ShieldCheck },
+  { key: 'gyms', label: 'Gyms', icon: Building2 },
+  { key: 'owners', label: 'Gym Owners', icon: Users },
+  { key: 'search', label: 'Universal Search', icon: Search },
+  { key: 'features', label: 'Feature Control', icon: Sliders },
+  { key: 'storage', label: 'Storage', icon: HardDrive },
+  { key: 'backups', label: 'Backups', icon: Database },
+  { key: 'mail', label: 'Mail Center', icon: Mail },
+  { key: 'audit', label: 'Audit Log', icon: History },
+  { key: 'settings', label: 'Settings', icon: Settings },
+];
+
+async function saFetch<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
+  const token = typeof window !== 'undefined' ? sessionStorage.getItem(SA_TOKEN_KEY) : null;
+  const headers: Record<string, string> = {
+    ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(opts.headers as Record<string, string> | undefined),
+  };
+  const res = await fetch(`/api/superadmin${path}`, { ...opts, headers });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.error?.message || json?.message || `Request failed (${res.status})`);
+  }
+  return (json?.data ?? json) as T;
+}
+
+export default function SuperAdminPage() {
+  const { toast } = useToast();
+  const { reduceAnimations, toggleReduceAnimations } = useMotionPrefs();
+  const { progress, scrolled } = useScrollProgress();
+  const [token, setToken] = useState<string | null>(null);
+  const [adminUser, setAdminUser] = useState<{
+    id: string;
+    email: string;
+    mustChangePassword: boolean;
+    totpEnabled: boolean;
+  } | null>(null);
+  const [tab, setTab] = useState<TabKey>('overview');
+  const [dateRange, setDateRange] = useState<DateRangeValue>(getInitialDateRange);
+
+  // Auth / 2FA / Password Change
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginTotp, setLoginTotp] = useState('');
+  const [needs2FA, setNeeds2FA] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  const [newPassword, setNewPassword] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [setup2faData, setSetup2faData] = useState<{
+    secret: string;
+    otpauthUri: string;
+    recoveryCodes: string[];
+  } | null>(null);
+  const [verify2faCode, setVerify2faCode] = useState('');
+
+  // Module Data
+  const [overview, setOverview] = useState<any>(null);
+  const [gyms, setGyms] = useState<any[]>([]);
+  const [owners, setOwners] = useState<any[]>([]);
+  const [searchQ, setSearchQ] = useState('');
+  const [searchRes, setSearchRes] = useState<any>(null);
+  const [selectedGymId, setSelectedGymId] = useState('');
+  const [gymFeatures, setGymFeatures] = useState<any>(null);
+  const [allModules, setAllModules] = useState<string[]>([]);
+  const [sites, setSites] = useState<any[]>([]);
+  const [storage, setStorage] = useState<any>(null);
+  const [backups, setBackups] = useState<any[]>([]);
+  const [mailData, setMailData] = useState<any>(null);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [platformSettings, setPlatformSettings] = useState<any>(null);
+  const [settingsForm, setSettingsForm] = useState({
+    neonPlanLimitGb: 0.5,
+    cloudinaryPlanLimitGb: 25,
+    storageWarningPct: 80,
+    mailDailyQuota: 100,
+    mailRetentionDays: 30,
+    mailPurgeCycleDays: 90,
+    backupDailyRetention: 14,
+    backupMonthlyRetention: 6,
+    sessionTimeoutMinutes: 60,
+    enforce2FA: false,
+    maintenanceMode: false,
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // Permanent gym delete modal
+  const [deleteGymTarget, setDeleteGymTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+
+  // Re-auth modal for reveal code / impersonate / restore
+  const [reauthAction, setReauthAction] = useState<{
+    label: string;
+    run: () => Promise<void>;
+  } | null>(null);
+  const [reauthPass, setReauthPass] = useState('');
+  const [reauthTotp, setReauthTotp] = useState('');
+  const [revealedCode, setRevealedCode] = useState<{ gymId: string; code: string } | null>(null);
+
+  // Full Gym Inspector & Impersonation (Complete Admin Panel)
+  const [inspectedGym, setInspectedGym] = useState<any>(null);
+  const [inspectTab, setInspectTab] = useState<'overview' | 'members' | 'staff' | 'payments' | 'spend' | 'enquiries' | 'activity'>('overview');
+  const [inspectLoading, setInspectLoading] = useState(false);
+
+  const openGymInspector = async (gymId: string) => {
+    setInspectLoading(true);
+    try {
+      const detail = await saFetch(`/gyms/${gymId}`);
+      setInspectedGym(detail);
+      setInspectTab('overview');
+    } catch (err) {
+      toast({
+        title: 'Failed to load gym data',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  const openGymAdminPanel = (gymId: string, gymName: string) => {
+    setReauthAction({
+      label: `Open Complete Admin Panel for ${gymName}`,
+      run: async () => {
+        const res = await saFetch<{ accessToken: string; owner: { email: string; fullName: string } }>(
+          `/gyms/${gymId}/impersonate`,
+          { method: 'POST' }
+        );
+        if (typeof window !== 'undefined') {
+          window.open(
+            `/dashboard#impersonate_token=${encodeURIComponent(res.accessToken)}`,
+            '_blank',
+            'noopener,noreferrer'
+          );
+        }
+        toast({ title: `Opened ${gymName} Admin Panel`, variant: 'success' });
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    localStorage.removeItem(SA_TOKEN_KEY);
+    const saved = sessionStorage.getItem(SA_TOKEN_KEY);
+    if (saved) {
+      setToken(saved);
+      saFetch<{ user: any }>('/auth/me')
+        .then((r) => setAdminUser(r.user))
+        .catch(() => {
+          sessionStorage.removeItem(SA_TOKEN_KEY);
+          setToken(null);
+        });
+    }
+  }, []);
+
+  const loadTabData = useCallback(async () => {
+    if (!token || adminUser?.mustChangePassword) return;
+    try {
+      if (tab === 'overview') {
+        const qs = `preset=${encodeURIComponent(dateRange.preset)}&from=${encodeURIComponent(dateRange.from)}&to=${encodeURIComponent(dateRange.to)}`;
+        setOverview(await saFetch(`/overview?${qs}`));
+      } else if (tab === 'gyms') {
+        const r = await saFetch<{ gyms: any[] }>('/gyms');
+        setGyms(r.gyms || []);
+      } else if (tab === 'owners') {
+        const r = await saFetch<{ owners: any[] }>('/owners');
+        setOwners(r.owners || []);
+      } else if (tab === 'features') {
+        const [g, w] = await Promise.all([
+          saFetch<{ gyms: any[] }>('/gyms'),
+          saFetch<{ sites: any[] }>('/websites').catch(() => ({ sites: [] })),
+        ]);
+        setGyms(g.gyms || []);
+        setSites(w.sites || []);
+        const gid = selectedGymId || g.gyms?.[0]?.id;
+        if (gid) {
+          setSelectedGymId(gid);
+          const f = await saFetch<{ features: any; allModules: string[] }>(`/features/${gid}`);
+          setGymFeatures(f.features);
+          setAllModules(f.allModules || []);
+        }
+      } else if (tab === 'storage') {
+        setStorage(await saFetch('/storage'));
+      } else if (tab === 'backups') {
+        const b = await saFetch<{ backups: any[] }>('/backups');
+        setBackups(b.backups || []);
+      } else if (tab === 'mail') {
+        setMailData(await saFetch('/mail-logs'));
+      } else if (tab === 'audit') {
+        const a = await saFetch<{ logs: any[] }>('/audit-logs');
+        setAuditLogs(a.logs || []);
+      } else if (tab === 'settings') {
+        const s = await saFetch<{ settings: any }>('/settings');
+        setPlatformSettings(s.settings);
+        if (s.settings) {
+          setSettingsForm({
+            neonPlanLimitGb: Number(s.settings.neonPlanLimitGb ?? 0.5),
+            cloudinaryPlanLimitGb: Number(s.settings.cloudinaryPlanLimitGb ?? 25),
+            storageWarningPct: Number(s.settings.storageWarningPct ?? 80),
+            mailDailyQuota: Number(s.settings.mailDailyQuota ?? 100),
+            mailRetentionDays: Number(s.settings.mailRetentionDays ?? 30),
+            mailPurgeCycleDays: Number(s.settings.mailPurgeCycleDays ?? 90),
+            backupDailyRetention: Number(s.settings.backupDailyRetention ?? 14),
+            backupMonthlyRetention: Number(s.settings.backupMonthlyRetention ?? 6),
+            sessionTimeoutMinutes: Number(s.settings.sessionTimeoutMinutes ?? 60),
+            enforce2FA: Boolean(s.settings.enforce2FA),
+            maintenanceMode: Boolean(s.settings.maintenanceMode),
+          });
+        }
+      }
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Load failed', variant: 'error' });
+    }
+  }, [token, adminUser?.mustChangePassword, tab, dateRange, selectedGymId, toast]);
+
+  useEffect(() => {
+    loadTabData();
+  }, [loadTabData]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthBusy(true);
+    try {
+      const res = await saFetch<{ requires2FA?: boolean; accessToken?: string; user?: any }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: loginEmail.trim(),
+          password: loginPassword,
+          totpCode: loginTotp.trim() || undefined,
+        }),
+      });
+      if (res.requires2FA) {
+        setNeeds2FA(true);
+        toast({ title: 'Enter your 6-digit 2FA authenticator code', variant: 'info' });
+        return;
+      }
+      if (res.accessToken && res.user) {
+        localStorage.removeItem(SA_TOKEN_KEY);
+        sessionStorage.setItem(SA_TOKEN_KEY, res.accessToken);
+        setToken(res.accessToken);
+        setAdminUser(res.user);
+        toast({ title: 'Super Admin signed in', variant: 'success' });
+      }
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Sign in failed', variant: 'error' });
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthBusy(true);
+    try {
+      await saFetch('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setAdminUser((u) => (u ? { ...u, mustChangePassword: false } : u));
+      setCurrentPassword('');
+      setNewPassword('');
+      toast({ title: 'Permanent password set', variant: 'success' });
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Password change failed', variant: 'error' });
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleReauthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reauthAction) return;
+    try {
+      const res = await saFetch<{ accessToken: string }>('/auth/reauth', {
+        method: 'POST',
+        body: JSON.stringify({ password: reauthPass, totpCode: reauthTotp || undefined }),
+      });
+      localStorage.removeItem(SA_TOKEN_KEY);
+      sessionStorage.setItem(SA_TOKEN_KEY, res.accessToken);
+      setToken(res.accessToken);
+      await reauthAction.run();
+      setReauthAction(null);
+      setReauthPass('');
+      setReauthTotp('');
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Re-auth failed', variant: 'error' });
+    }
+  };
+
+  if (!token || !adminUser) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0A1020] px-4 text-[#CDB4DB]">
+        <div className="w-full max-w-md rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-7 shadow-2xl">
+          <div className="mb-5 flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#ffc8dd] text-[#0A1020]">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-semibold text-[#CDB4DB]">GYM OS Super Admin</h1>
+              <p className="text-xs text-[#8996AD]">Isolated platform control plane</p>
+            </div>
+          </div>
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-[#8996AD] mb-1">Super Admin Email</label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="jaatshab11223315@gmail.com"
+                className="w-full rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3.5 py-2 text-sm text-[#CDB4DB]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#8996AD] mb-1">Password</label>
+              <input
+                type="password"
+                required
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                className="w-full rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3.5 py-2 text-sm text-[#CDB4DB]"
+              />
+            </div>
+            {needs2FA && (
+              <div>
+                <label className="block text-xs font-medium text-[#D1F568] mb-1">6-digit 2FA Code</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={loginTotp}
+                  onChange={(e) => setLoginTotp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="w-full rounded-xl border border-[#D1F568]/40 bg-[#0A1020] px-3.5 py-2 font-mono text-sm tracking-widest text-[#D1F568]"
+                />
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={authBusy}
+              className="w-full rounded-xl bg-[#ffc8dd] py-2.5 text-sm font-semibold text-[#0A1020] disabled:opacity-50"
+            >
+              {authBusy ? 'Signing in...' : 'Sign in to Super Admin'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (adminUser.mustChangePassword) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0A1020] px-4 text-[#CDB4DB]">
+        <div className="w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#1B2942] p-7 space-y-4">
+          <h1 className="text-lg font-semibold text-[#CDB4DB]">Mandatory Password Update</h1>
+          <p className="text-xs text-[#8996AD]">
+            Bootstrap passwords cannot be used permanently. Set a strong password (12+ chars with uppercase, lowercase, and numbers).
+          </p>
+          <form onSubmit={handleChangePassword} className="space-y-3">
+            <input
+              type="password"
+              required
+              placeholder="Current bootstrap password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              className="w-full rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3.5 py-2 text-sm text-[#CDB4DB]"
+            />
+            <input
+              type="password"
+              required
+              minLength={12}
+              placeholder="New permanent password (12+ chars)"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3.5 py-2 text-sm text-[#CDB4DB]"
+            />
+            <button
+              type="submit"
+              disabled={authBusy}
+              className="w-full rounded-xl bg-[#D1F568] py-2.5 text-sm font-semibold text-[#0A1020]"
+            >
+              Save permanent password
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-motion={reduceAnimations ? 'off' : 'calm'}
+      className="flex min-h-screen bg-[#0A1020] text-[#CDB4DB]"
+    >
+      <div
+        aria-hidden="true"
+        className="scroll-progress-bar"
+        style={{ transform: `scaleX(${progress})` }}
+      />
+      <aside className="w-60 shrink-0 border-r border-[#CDB4DB]/[0.08] bg-[#151F35] flex flex-col">
+        <div className="nav-drop flex h-16 items-center gap-2.5 border-b border-[#CDB4DB]/[0.08] px-4">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#ffc8dd] text-[#0A1020]">
+            <ShieldCheck className="h-4 w-4" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-[#CDB4DB]">Super Admin</p>
+            <p className="text-[11px] text-[#8996AD] truncate max-w-[140px]">{adminUser.email}</p>
+          </div>
+        </div>
+        <nav className="flex-1 p-3 space-y-1">
+          {NAV.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setTab(item.key)}
+                className={`key-press flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                  active ? 'bg-[#ffc8dd] text-[#0A1020]' : 'text-[#8996AD] hover:bg-[#1B2942] hover:text-[#CDB4DB]'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="border-t border-[#CDB4DB]/[0.08] p-3 space-y-1">
+          <button
+            type="button"
+            onClick={toggleReduceAnimations}
+            className="key-press flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[#8996AD] hover:bg-[#1B2942] hover:text-[#CDB4DB]"
+          >
+            <span>Reduce animations</span>
+            <span className={`font-semibold ${reduceAnimations ? 'text-[#D1F568]' : 'text-[#8996AD]'}`}>
+              {reduceAnimations ? 'ON' : 'OFF'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              sessionStorage.removeItem(SA_TOKEN_KEY);
+              localStorage.removeItem(SA_TOKEN_KEY);
+              setToken(null);
+              setAdminUser(null);
+            }}
+            className="key-press flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Sign out</span>
+          </button>
+        </div>
+      </aside>
+
+      <main className="flex-1 p-6 space-y-6 overflow-x-hidden">
+        <div
+          className={`sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-[#CDB4DB]/[0.08] bg-[#0A1020]/90 backdrop-blur-md pb-4 transition-shadow ${
+            scrolled ? 'header-scrolled' : ''
+          }`}
+        >
+          <h1 className="text-lg font-semibold text-[#CDB4DB] capitalize">{tab.replace('-', ' ')}</h1>
+          {tab === 'overview' && <DateRangeFilter value={dateRange} onChange={setDateRange} showCompare={false} />}
+        </div>
+
+        {tab === 'overview' && overview && (
+          <div className="space-y-6">
+            {overview.alerts?.length > 0 && (
+              <div className="space-y-2">
+                {overview.alerts.map((a: any, i: number) => (
+                  <div key={i} className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>{a.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4">
+                <p className="text-xs text-[#8996AD]">Total Gyms</p>
+                <p className="mt-1 text-2xl font-bold text-[#CDB4DB] tabular-nums">{overview.kpis.totalGyms}</p>
+                <p className="text-[11px] text-[#D1F568]">{overview.kpis.activeGyms} active · {overview.kpis.suspendedGyms} suspended</p>
+              </div>
+              <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4">
+                <p className="text-xs text-[#8996AD]">Total Members</p>
+                <p className="mt-1 text-2xl font-bold text-[#CDB4DB] tabular-nums">{overview.kpis.totalMembers}</p>
+                <p className="text-[11px] text-[#8996AD]">{overview.kpis.totalStaffAndTrainers} staff &amp; trainers</p>
+              </div>
+              <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4">
+                <p className="text-xs text-[#8996AD]">Platform Collection</p>
+                <p className="mt-1 text-2xl font-bold text-[#D1F568] tabular-nums">{formatCurrency(overview.kpis.platformCollection)}</p>
+              </div>
+              <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4">
+                <p className="text-xs text-[#8996AD]">Mail Quota Today</p>
+                <p className="mt-1 text-2xl font-bold text-[#CDB4DB] tabular-nums">{overview.kpis.emailsToday} / {overview.kpis.mailDailyQuota}</p>
+                <p className="text-[11px] text-[#8996AD]">Storage: {overview.kpis.storageUsedPct}%</p>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
+              <h2 className="mb-3 text-sm font-semibold text-[#CDB4DB]">Top Gyms by Members</h2>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={overview.charts?.topGyms || []}>
+                    <XAxis dataKey="name" stroke="#8996AD" fontSize={11} />
+                    <YAxis stroke="#8996AD" fontSize={11} />
+                    <Tooltip />
+                    <Bar dataKey="members" fill="#ffc8dd" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'gyms' && (
+          <div className="overflow-x-auto rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942]">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[#CDB4DB]/[0.08] bg-[#151F35] text-[#8996AD]">
+                <tr>
+                  <th className="px-4 py-3">Gym</th>
+                  <th className="px-4 py-3">6-Digit Code</th>
+                  <th className="px-4 py-3">Owner</th>
+                  <th className="px-4 py-3">Members</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                {gyms.map((g) => (
+                  <tr key={g.id}>
+                    <td className="px-4 py-3 font-medium text-[#CDB4DB]">{g.name}</td>
+                    <td className="px-4 py-3 font-mono">
+                      {revealedCode?.gymId === g.id ? (
+                        <span className="text-[#D1F568] font-bold">{revealedCode?.code}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReauthAction({
+                              label: `Reveal Gym Code for ${g.name}`,
+                              run: async () => {
+                                const r = await saFetch<{ gymCode: string }>(`/gyms/${g.id}/reveal-code`, { method: 'POST' });
+                                setRevealedCode({ gymId: g.id, code: r.gymCode });
+                              },
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-[#CDB4DB]/[0.1] px-2 py-0.5 text-[#8996AD] hover:text-[#CDB4DB]"
+                        >
+                          <Eye className="h-3 w-3" />
+                          <span>Reveal</span>
+                        </button>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-[#8996AD]">{g.owner?.email || '—'}</td>
+                    <td className="px-4 py-3 tabular-nums">{g.totalMembers} ({g.activeMembers} active)</td>
+                    <td className="px-4 py-3"><StatusBadge status={g.status} /></td>
+                    <td className="px-4 py-3 text-right space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => openGymInspector(g.id)}
+                        className="rounded border border-[#CDB4DB]/[0.12] bg-[#151F35] px-2.5 py-1 text-[#CDB4DB] hover:border-[#3985FF]/50"
+                      >
+                        Inspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openGymAdminPanel(g.id, g.name)}
+                        className="inline-flex items-center gap-1 rounded bg-[#D1F568] px-2.5 py-1 font-semibold text-[#0A1020]"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>Admin Panel</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReauthAction({
+                            label: `Toggle status for ${g.name}`,
+                            run: async () => {
+                              await saFetch(`/gyms/${g.id}/status`, {
+                                method: 'POST',
+                                body: JSON.stringify({ status: g.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE' }),
+                              });
+                              loadTabData();
+                            },
+                          })
+                        }
+                        className="rounded border border-[#CDB4DB]/[0.1] px-2 py-1 text-[#CDB4DB]"
+                      >
+                        {g.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteGymTarget({ id: g.id, name: g.name });
+                          setDeleteConfirmText('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Delete Permanently</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === 'owners' && (
+          <div className="overflow-x-auto rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942]">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[#CDB4DB]/[0.08] bg-[#151F35] text-[#8996AD]">
+                <tr>
+                  <th className="px-4 py-3">Owner</th>
+                  <th className="px-4 py-3">Email &amp; Phone</th>
+                  <th className="px-4 py-3">Gym</th>
+                  <th className="px-4 py-3">Joined</th>
+                  <th className="px-4 py-3">Last Login</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                {owners.map((o) => (
+                  <tr key={o.id}>
+                    <td className="px-4 py-3 font-medium text-[#CDB4DB]">{o.fullName}</td>
+                    <td className="px-4 py-3 text-[#8996AD]">{o.email} · {o.phone || '—'}</td>
+                    <td className="px-4 py-3">{o.gym?.name || '—'}</td>
+                    <td className="px-4 py-3 tabular-nums">{formatDate(o.createdAt)}</td>
+                    <td className="px-4 py-3 tabular-nums">{o.lastLoginAt ? formatDateTime(o.lastLoginAt) : 'Never'}</td>
+                    <td className="px-4 py-3 text-right space-x-2">
+                      {o.gym?.id && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openGymInspector(o.gym.id)}
+                            className="rounded border border-[#CDB4DB]/[0.12] bg-[#151F35] px-2.5 py-1 text-[#CDB4DB]"
+                          >
+                            Inspect Data
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openGymAdminPanel(o.gym.id, o.gym.name)}
+                            className="inline-flex items-center gap-1 rounded bg-[#D1F568] px-2.5 py-1 font-semibold text-[#0A1020]"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            <span>Admin Panel</span>
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === 'search' && (
+          <div className="space-y-4">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSearchRes(await saFetch(`/search?q=${encodeURIComponent(searchQ)}`));
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="search"
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                placeholder="Search across all gyms by name, 6-digit Gym Code, phone, email, or member ID..."
+                className="flex-1 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-4 py-2 text-sm text-[#CDB4DB]"
+              />
+              <button type="submit" className="rounded-xl bg-[#ffc8dd] px-5 py-2 text-xs font-semibold text-[#0A1020]">
+                Search
+              </button>
+            </form>
+            {searchRes && (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 space-y-2">
+                  <h3 className="text-xs font-semibold text-[#D1F568]">Gyms ({searchRes.gyms?.length || 0})</h3>
+                  {searchRes.gyms?.length === 0 && <p className="text-xs text-[#8996AD]">No matching gyms</p>}
+                  {searchRes.gyms?.map((g: any) => (
+                    <div key={g.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2 text-xs">
+                      <div>
+                        <p className="font-medium text-[#CDB4DB]">{g.name}</p>
+                        <p className="text-[11px] text-[#8996AD]">{g.status} · {g.city || 'India'}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openGymInspector(g.id)}
+                          className="rounded border border-[#CDB4DB]/[0.12] px-2 py-1 text-[11px] text-[#CDB4DB]"
+                        >
+                          Inspect
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openGymAdminPanel(g.id, g.name)}
+                          className="rounded bg-[#D1F568] px-2 py-1 text-[11px] font-semibold text-[#0A1020]"
+                        >
+                          Admin Panel
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 space-y-2">
+                  <h3 className="text-xs font-semibold text-[#D1F568]">Gym Owners ({searchRes.owners?.length || 0})</h3>
+                  {searchRes.owners?.length === 0 && <p className="text-xs text-[#8996AD]">No matching owners</p>}
+                  {searchRes.owners?.map((o: any) => (
+                    <div key={o.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2 text-xs">
+                      <div>
+                        <p className="font-medium text-[#CDB4DB]">{o.fullName}</p>
+                        <p className="text-[11px] text-[#8996AD]">{o.email} · {o.phone || '—'} · {o.gym?.name || '—'}</p>
+                      </div>
+                      {o.gym?.id && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openGymInspector(o.gym.id)}
+                            className="rounded border border-[#CDB4DB]/[0.12] px-2 py-1 text-[11px] text-[#CDB4DB]"
+                          >
+                            Inspect
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openGymAdminPanel(o.gym.id, o.gym.name)}
+                            className="rounded bg-[#D1F568] px-2 py-1 text-[11px] font-semibold text-[#0A1020]"
+                          >
+                            Admin Panel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 space-y-2">
+                  <h3 className="text-xs font-semibold text-[#D1F568]">Members ({searchRes.members?.length || 0})</h3>
+                  {searchRes.members?.length === 0 && <p className="text-xs text-[#8996AD]">No matching members</p>}
+                  {searchRes.members?.map((m: any) => (
+                    <div key={m.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2 text-xs">
+                      <div>
+                        <p className="font-medium text-[#CDB4DB]">{m.fullName} ({m.memberCode})</p>
+                        <p className="text-[11px] text-[#8996AD]">{m.phone} · {m.gym?.name || '—'}</p>
+                      </div>
+                      {m.gymId && (
+                        <button
+                          type="button"
+                          onClick={() => openGymInspector(m.gymId)}
+                          className="rounded border border-[#CDB4DB]/[0.12] px-2 py-1 text-[11px] text-[#CDB4DB]"
+                        >
+                          Open Gym
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 space-y-2">
+                  <h3 className="text-xs font-semibold text-[#D1F568]">Staff &amp; Trainers ({searchRes.staff?.length || 0})</h3>
+                  {searchRes.staff?.length === 0 && <p className="text-xs text-[#8996AD]">No matching staff</p>}
+                  {searchRes.staff?.map((s: any) => (
+                    <div key={s.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2 text-xs">
+                      <div>
+                        <p className="font-medium text-[#CDB4DB]">{s.fullName} · {s.role}</p>
+                        <p className="text-[11px] text-[#8996AD]">{s.email} · {s.phone || '—'} · {s.gym?.name || '—'}</p>
+                      </div>
+                      {s.gym?.id && (
+                        <button
+                          type="button"
+                          onClick={() => openGymInspector(s.gym.id)}
+                          className="rounded border border-[#CDB4DB]/[0.12] px-2 py-1 text-[11px] text-[#CDB4DB]"
+                        >
+                          Open Gym
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'features' && gymFeatures && (
+          <div className="space-y-6">
+            <div className="space-y-4 rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <select
+                  value={selectedGymId}
+                  onChange={(e) => setSelectedGymId(e.target.value)}
+                  className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-xs text-[#CDB4DB]"
+                >
+                  {gyms.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  {(['Basic', 'Pro', 'Premium'] as const).map((tpl) => (
+                    <button
+                      key={tpl}
+                      type="button"
+                      onClick={async () => {
+                        const r = await saFetch<{ features: any }>(`/features/${selectedGymId}`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ planTemplate: tpl }),
+                        });
+                        setGymFeatures(r.features);
+                        saFetch<{ sites: any[] }>('/websites').then((w) => setSites(w.sites || [])).catch(() => {});
+                        toast({ title: `Applied ${tpl} template`, variant: 'success' });
+                      }}
+                      className="rounded-lg border border-[#CDB4DB]/[0.1] bg-[#151F35] px-3 py-1.5 text-xs"
+                    >
+                      Apply {tpl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {allModules.filter((m) => !m.startsWith('wb')).map((mod) => (
+                  <label key={mod} className="flex items-center justify-between rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] px-3 py-2 text-xs cursor-pointer">
+                    <span>{mod}</span>
+                    <input
+                      type="checkbox"
+                      checked={gymFeatures.modules?.[mod] !== false}
+                      onChange={async (e) => {
+                        const next = { ...gymFeatures.modules, [mod]: e.target.checked };
+                        const r = await saFetch<{ features: any }>(`/features/${selectedGymId}`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ planTemplate: 'Custom', modules: next }),
+                        });
+                        setGymFeatures(r.features);
+                        if (mod === 'websiteBuilder') {
+                          saFetch<{ sites: any[] }>('/websites').then((w) => setSites(w.sites || [])).catch(() => {});
+                        }
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="mt-4 border-t border-[#CDB4DB]/[0.08] pt-4">
+                <p className="mb-2 text-xs font-semibold text-[#D1F568]">Website Builder Granular Features (Per Gym)</p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      ['wbTemplates', 'Templates Switching'],
+                      ['wbThemeColors', 'Colors, Fonts & Mode'],
+                      ['wbHeroEditor', 'Hero Text, Image & Layout'],
+                      ['wbStickersShapes', 'Shapes, Stickers & Image Text'],
+                      ['wbAboutEditor', 'About, Owner & Trainers'],
+                      ['wbMachinesEditor', 'Machines Catalog'],
+                      ['wbGalleryEditor', 'Gallery Photos'],
+                      ['wbContactTimings', 'Contact, Map & Timings'],
+                      ['wbSeoDomain', 'SEO & Custom Domain'],
+                      ['wbPublish', 'Publish Live Site'],
+                    ] as const
+                  ).map(([mod, label]) => (
+                    <label key={mod} className="flex items-center justify-between rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] px-3 py-2 text-xs cursor-pointer">
+                      <span>{label}</span>
+                      <input
+                        type="checkbox"
+                        checked={gymFeatures.modules?.[mod] !== false}
+                        onChange={async (e) => {
+                          const next = { ...gymFeatures.modules, [mod]: e.target.checked };
+                          const r = await saFetch<{ features: any }>(`/features/${selectedGymId}`, {
+                            method: 'PUT',
+                            body: JSON.stringify({ planTemplate: 'Custom', modules: next }),
+                          });
+                          setGymFeatures(r.features);
+                          toast({ title: `${label}: ${e.target.checked ? 'Enabled' : 'Disabled'}`, variant: 'success' });
+                        }}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#CDB4DB]">Gym Websites Overview</h3>
+                  <p className="text-xs text-[#8996AD]">Multi-tenant public websites, templates, and custom domains</p>
+                </div>
+                <span className="rounded-full bg-[#151F35] px-2.5 py-1 text-[11px] text-[#8996AD]">
+                  {sites.length} gym(s)
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#CDB4DB]/[0.08] text-[#8996AD]">
+                      <th className="py-2 pr-3 font-medium">Gym</th>
+                      <th className="py-2 pr-3 font-medium">Template</th>
+                      <th className="py-2 pr-3 font-medium">Feature</th>
+                      <th className="py-2 pr-3 font-medium">Status</th>
+                      <th className="py-2 pr-3 font-medium">Edit Access</th>
+                      <th className="py-2 pr-3 font-medium">Custom Domain</th>
+                      <th className="py-2 font-medium">Public URL</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                    {sites.map((site) => (
+                      <tr key={site.gymId} className="hover:bg-[#151F35]/60">
+                        <td className="py-2.5 pr-3 font-medium text-[#CDB4DB]">{site.gymName}</td>
+                        <td className="py-2.5 pr-3 text-[#8996AD]">{site.templateId}</td>
+                        <td className="py-2.5 pr-3">
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] ${site.websiteEnabled ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/15 text-red-300'}`}>
+                            {site.websiteEnabled ? 'Enabled' : 'Disabled'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] ${site.isPublished ? 'bg-[#D1F568]/15 text-[#D1F568]' : 'bg-amber-500/15 text-amber-300'}`}>
+                            {site.isPublished ? 'Published' : 'Draft'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextAllow = !site.editUnlockedAfterPublish;
+                              const res = await saFetch<{ editUnlockedAfterPublish: boolean; isLocked: boolean }>(
+                                `/websites/${site.gymId}/edit-access`,
+                                {
+                                  method: 'PUT',
+                                  body: JSON.stringify({ allowEditAfterPublish: nextAllow }),
+                                }
+                              );
+                              setSites((prev) =>
+                                prev.map((s) =>
+                                  s.gymId === site.gymId
+                                    ? { ...s, editUnlockedAfterPublish: res.editUnlockedAfterPublish, isLocked: res.isLocked }
+                                    : s
+                                )
+                              );
+                              toast({
+                                title: res.editUnlockedAfterPublish
+                                  ? `Unlocked website editing for ${site.gymName}`
+                                  : `Locked website editing for ${site.gymName}`,
+                                variant: 'success',
+                              });
+                            }}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                              site.editUnlockedAfterPublish
+                                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                                : 'border-amber-500/30 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                            }`}
+                          >
+                            {site.editUnlockedAfterPublish
+                              ? 'Unlocked (Click to Lock)'
+                              : site.isPublished
+                                ? 'Locked (Allow Edit)'
+                                : 'First Setup Open'}
+                          </button>
+                        </td>
+                        <td className="py-2.5 pr-3 text-[#8996AD]">{site.customDomain || '—'}</td>
+                        <td className="py-2.5">
+                          <a
+                            href={site.publicUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[#3985FF] hover:underline"
+                          >
+                            {site.publicUrl}
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                    {sites.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-[#8996AD]">
+                          No gym websites configured yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'storage' && storage && (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
+              <p className="text-xs text-[#8996AD]">Neon PostgreSQL Storage</p>
+              <p className="mt-1 text-xl font-bold text-[#CDB4DB]">{storage.neon.usedMb} MB / {storage.neon.limitGb} GB ({storage.neon.usedPct}%)</p>
+            </div>
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
+              <p className="text-xs text-[#8996AD]">Cloudinary Media Storage</p>
+              <p className="mt-1 text-xl font-bold text-[#CDB4DB]">{storage.cloudinary.usedMb} MB / {storage.cloudinary.limitGb} GB ({storage.cloudinary.usedPct}%)</p>
+            </div>
+          </div>
+        )}
+
+        {tab === 'backups' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  await saFetch('/backups/run', { method: 'POST' });
+                  toast({ title: 'Platform backup created', variant: 'success' });
+                  loadTabData();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#D1F568] px-4 py-2 text-xs font-semibold text-[#0A1020]"
+              >
+                <Database className="h-4 w-4" />
+                <span>Backup platform now</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setReauthAction({
+                    label: 'Download Combined Backup (All Gyms)',
+                    run: async () => {
+                      const t = sessionStorage.getItem(SA_TOKEN_KEY);
+                      const res = await fetch('/api/superadmin/backups/combined/download', {
+                        headers: t ? { Authorization: `Bearer ${t}` } : {},
+                      });
+                      if (!res.ok) throw new Error('Combined backup download failed');
+                      const blob = await res.blob();
+                      const u = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = u;
+                      a.download = `gym-os-combined-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                      a.click();
+                      URL.revokeObjectURL(u);
+                      toast({ title: 'Combined backup downloaded', variant: 'success' });
+                    },
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#3985FF]/50 bg-[#3985FF]/15 px-4 py-2 text-xs font-semibold text-[#CDB4DB] hover:bg-[#3985FF]/25"
+              >
+                <Database className="h-4 w-4 text-[#3985FF]" />
+                <span>Download Combined Backup (1-Click)</span>
+              </button>
+            </div>
+            <div className="divide-y divide-[#CDB4DB]/[0.06] rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942]">
+              {backups.map((b) => (
+                <div key={b.filename} className="flex items-center justify-between px-4 py-3 text-xs">
+                  <div>
+                    <p className="font-mono text-[#CDB4DB]">{b.filename}</p>
+                    <p className="text-[#8996AD]">{b.reason} · {(b.sizeBytes / 1024).toFixed(1)} KB · {formatDateTime(b.createdAt)}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReauthAction({
+                        label: `Download ${b.filename}`,
+                        run: async () => {
+                          const t = sessionStorage.getItem(SA_TOKEN_KEY);
+                          const res = await fetch(`/api/superadmin/backups/${encodeURIComponent(b.filename)}/download`, {
+                            headers: t ? { Authorization: `Bearer ${t}` } : {},
+                          });
+                          const blob = await res.blob();
+                          const u = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = u;
+                          a.download = b.filename;
+                          a.click();
+                        },
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#CDB4DB]/[0.1] px-2.5 py-1"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Download</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'mail' && mailData && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 text-xs">
+              <span>Used today: <strong>{mailData.quota.usedToday} / {mailData.quota.dailyQuota}</strong> · Retention: {mailData.retentionDays}d (Purge cycle: {mailData.purgeCycleDays}d)</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const r = await saFetch<{ deletedCount: number }>('/mail-logs/purge', { method: 'POST' });
+                  toast({ title: `Purged ${r.deletedCount} expired mail log(s)`, variant: 'success' });
+                  loadTabData();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-amber-300"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Purge old mail logs</span>
+              </button>
+            </div>
+            <div className="divide-y divide-[#CDB4DB]/[0.06] rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942]">
+              {(mailData.logs || []).map((m: any) => (
+                <div key={m.id} className="px-4 py-2.5 text-xs flex justify-between">
+                  <div>
+                    <p className="font-medium text-[#CDB4DB]">{m.recipient} — {m.subject}</p>
+                    <p className="text-[#8996AD]">{m.type} · {m.status} {m.errorReason ? `· ${m.errorReason}` : ''}</p>
+                  </div>
+                  <span className="text-[#8996AD] tabular-nums">{formatDateTime(m.sentAt)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'audit' && (
+          <div className="divide-y divide-[#CDB4DB]/[0.06] rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942]">
+            {auditLogs.map((a) => (
+              <div key={a.id} className="px-4 py-3 text-xs flex justify-between">
+                <div>
+                  <p className="font-medium text-[#CDB4DB]">{a.action}</p>
+                  <p className="text-[#8996AD]">{a.actorEmail} · IP {a.ip}</p>
+                </div>
+                <span className="text-[#8996AD] tabular-nums">{formatDateTime(a.createdAt)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === 'settings' && platformSettings && (
+          <div className="space-y-4 max-w-2xl">
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-3">
+              <h2 className="text-sm font-semibold text-[#CDB4DB]">TOTP 2FA Security</h2>
+              {adminUser.totpEnabled ? (
+                <p className="text-xs text-[#D1F568]">2FA Authenticator is ENABLED.</p>
+              ) : (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={async () => setSetup2faData(await saFetch('/auth/setup-2fa', { method: 'POST' }))}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#ffc8dd] px-3.5 py-2 text-xs font-semibold text-[#0A1020]"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>Setup TOTP 2FA</span>
+                  </button>
+                  {setup2faData && (
+                    <div className="rounded-xl bg-[#0A1020] p-3 text-xs space-y-2">
+                      <p>Secret: <code className="text-[#D1F568]">{setup2faData.secret}</code></p>
+                      <p>Recovery codes: <code className="text-[#8996AD]">{setup2faData.recoveryCodes.join(', ')}</code></p>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          maxLength={6}
+                          placeholder="6-digit code"
+                          value={verify2faCode}
+                          onChange={(e) => setVerify2faCode(e.target.value)}
+                          className="rounded-lg border border-[#CDB4DB]/[0.1] bg-[#151F35] px-3 py-1.5"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await saFetch('/auth/verify-2fa', { method: 'POST', body: JSON.stringify({ code: verify2faCode }) });
+                            setAdminUser((u) => (u ? { ...u, totpEnabled: true } : u));
+                            setSetup2faData(null);
+                            toast({ title: '2FA verified & enabled', variant: 'success' });
+                          }}
+                          className="rounded-lg bg-[#D1F568] px-3 py-1.5 font-semibold text-[#0A1020]"
+                        >
+                          Verify
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingSettings(true);
+                try {
+                  const res = await saFetch<{ settings: any }>('/settings', {
+                    method: 'PUT',
+                    body: JSON.stringify(settingsForm),
+                  });
+                  setPlatformSettings(res.settings ?? settingsForm);
+                  toast({ title: 'Platform settings saved', variant: 'success' });
+                } catch (err) {
+                  toast({
+                    title: 'Failed to save platform settings',
+                    description: err instanceof Error ? err.message : undefined,
+                    variant: 'error',
+                  });
+                } finally {
+                  setSavingSettings(false);
+                }
+              }}
+              className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">Platform Settings</h2>
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#D1F568] px-3.5 py-2 text-xs font-semibold text-[#0A1020] disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>{savingSettings ? 'Saving...' : 'Save Platform Settings'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Neon Plan Limit (GB)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    value={settingsForm.neonPlanLimitGb}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, neonPlanLimitGb: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Cloudinary Plan Limit (GB)</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    value={settingsForm.cloudinaryPlanLimitGb}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, cloudinaryPlanLimitGb: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Storage Warning Threshold (%)</span>
+                  <input
+                    type="number"
+                    min="10"
+                    max="99"
+                    value={settingsForm.storageWarningPct}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, storageWarningPct: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Mail Daily Quota</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={settingsForm.mailDailyQuota}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, mailDailyQuota: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Mail Retention (Days)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={settingsForm.mailRetentionDays}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, mailRetentionDays: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Mail Purge Cycle (Days)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={settingsForm.mailPurgeCycleDays}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, mailPurgeCycleDays: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Daily Backup Retention (Days)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={settingsForm.backupDailyRetention}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, backupDailyRetention: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Monthly Backup Retention (Months)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={settingsForm.backupMonthlyRetention}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, backupMonthlyRetention: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8996AD]">Session Timeout (Minutes)</span>
+                  <input
+                    type="number"
+                    min="5"
+                    value={settingsForm.sessionTimeoutMinutes}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, sessionTimeoutMinutes: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-[#CDB4DB] tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-5 pt-2 text-xs">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-[#CDB4DB]">
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.enforce2FA}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, enforce2FA: e.target.checked }))}
+                    className="h-4 w-4 rounded border-[#CDB4DB]/20 bg-[#0A1020]"
+                  />
+                  <span>Enforce 2FA for Super Admins</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-[#CDB4DB]">
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.maintenanceMode}
+                    onChange={(e) => setSettingsForm((p) => ({ ...p, maintenanceMode: e.target.checked }))}
+                    className="h-4 w-4 rounded border-[#CDB4DB]/20 bg-[#0A1020]"
+                  />
+                  <span>Maintenance Mode</span>
+                </label>
+              </div>
+            </form>
+          </div>
+        )}
+      </main>
+
+      <Modal
+        open={Boolean(inspectedGym) || inspectLoading}
+        onClose={() => setInspectedGym(null)}
+        title={inspectedGym?.gym?.name ? `${inspectedGym.gym.name} · Complete Gym Data` : 'Loading gym data...'}
+        maxWidth="xl"
+      >
+        {inspectLoading || !inspectedGym ? (
+          <p className="py-6 text-center text-xs text-[#8996AD]">Loading complete gym records...</p>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] p-3 text-xs">
+              <div>
+                <p className="font-semibold text-[#CDB4DB]">
+                  {inspectedGym.gym.name} <span className="ml-2 text-[#8996AD]">({inspectedGym.gym.status})</span>
+                </p>
+                <p className="text-[#8996AD]">
+                  {inspectedGym.gym.email || '—'} · {inspectedGym.gym.phone || '—'} · {inspectedGym.gym.address || '—'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openGymAdminPanel(inspectedGym.gym.id, inspectedGym.gym.name)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#D1F568] px-3 py-1.5 text-xs font-semibold text-[#0A1020]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open Complete Admin Panel</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 border-b border-[#CDB4DB]/[0.08] pb-2">
+              {([
+                ['overview', 'Overview'],
+                ['members', `Members (${inspectedGym.members?.length || 0})`],
+                ['staff', `Staff & Trainers (${(inspectedGym.users?.length || 0) + (inspectedGym.trainers?.length || 0)})`],
+                ['payments', `Payments (${inspectedGym.invoices?.length || 0})`],
+                ['spend', `Spend (${inspectedGym.spends?.length || 0})`],
+                ['enquiries', `Enquiries (${inspectedGym.enquiries?.length || 0})`],
+                ['activity', `Activity (${inspectedGym.activity?.length || 0})`],
+              ] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setInspectTab(k)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    inspectTab === k ? 'bg-[#ffc8dd] text-[#0A1020]' : 'bg-[#151F35] text-[#8996AD]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {inspectTab === 'overview' && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                <div className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] p-3">
+                  <p className="text-[#8996AD]">Members</p>
+                  <p className="mt-1 text-lg font-bold text-[#CDB4DB] tabular-nums">{inspectedGym.members?.length || 0}</p>
+                </div>
+                <div className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] p-3">
+                  <p className="text-[#8996AD]">Total Collected</p>
+                  <p className="mt-1 text-lg font-bold text-[#D1F568] tabular-nums">
+                    {formatCurrency((inspectedGym.payments || []).reduce((s: number, p: any) => s + Number(p.amount || 0), 0))}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] p-3">
+                  <p className="text-[#8996AD]">Total Spend</p>
+                  <p className="mt-1 text-lg font-bold text-[#CDB4DB] tabular-nums">
+                    {formatCurrency((inspectedGym.spends || []).reduce((s: number, x: any) => s + Number(x.amount || 0), 0))}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] p-3">
+                  <p className="text-[#8996AD]">Enquiries</p>
+                  <p className="mt-1 text-lg font-bold text-[#CDB4DB] tabular-nums">{inspectedGym.enquiries?.length || 0}</p>
+                </div>
+              </div>
+            )}
+
+            {inspectTab === 'members' && (
+              <div className="max-h-80 overflow-y-auto rounded-xl border border-[#CDB4DB]/[0.08]">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#151F35] text-[#8996AD]">
+                    <tr>
+                      <th className="px-3 py-2">ID</th>
+                      <th className="px-3 py-2">Name</th>
+                      <th className="px-3 py-2">Phone</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Joined</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                    {(inspectedGym.members || []).map((m: any) => (
+                      <tr key={m.id}>
+                        <td className="px-3 py-2 font-mono">{m.memberCode}</td>
+                        <td className="px-3 py-2 text-[#CDB4DB]">{m.fullName}</td>
+                        <td className="px-3 py-2">{m.phone}</td>
+                        <td className="px-3 py-2"><StatusBadge status={m.status} /></td>
+                        <td className="px-3 py-2 tabular-nums">{formatDate(m.joinedAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {inspectTab === 'staff' && (
+              <div className="max-h-80 overflow-y-auto space-y-2 text-xs">
+                {(inspectedGym.users || []).map((u: any) => (
+                  <div key={u.id} className="flex items-center justify-between rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2">
+                    <div>
+                      <p className="font-medium text-[#CDB4DB]">{u.fullName} ({u.role})</p>
+                      <p className="text-[#8996AD]">{u.email} · {u.phone || '—'}</p>
+                    </div>
+                    <StatusBadge status={u.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  </div>
+                ))}
+                {(inspectedGym.trainers || []).map((t: any) => (
+                  <div key={t.id} className="flex items-center justify-between rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2">
+                    <div>
+                      <p className="font-medium text-[#CDB4DB]">{t.fullName} (Trainer · {t.specialization || 'Fitness'})</p>
+                      <p className="text-[#8996AD]">{t.phone} · Salary {formatCurrency(t.salaryAmount || 0)}</p>
+                    </div>
+                    <StatusBadge status={t.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {inspectTab === 'payments' && (
+              <div className="max-h-80 overflow-y-auto rounded-xl border border-[#CDB4DB]/[0.08]">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#151F35] text-[#8996AD]">
+                    <tr>
+                      <th className="px-3 py-2">Invoice</th>
+                      <th className="px-3 py-2">Total</th>
+                      <th className="px-3 py-2">Paid</th>
+                      <th className="px-3 py-2">Due</th>
+                      <th className="px-3 py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                    {(inspectedGym.invoices || []).map((inv: any) => (
+                      <tr key={inv.id}>
+                        <td className="px-3 py-2 font-mono">{inv.invoiceNumber}</td>
+                        <td className="px-3 py-2 tabular-nums">{formatCurrency(inv.totalAmount)}</td>
+                        <td className="px-3 py-2 text-[#D1F568] tabular-nums">{formatCurrency(inv.paidAmount)}</td>
+                        <td className="px-3 py-2 text-rose-400 tabular-nums">{formatCurrency(inv.dueAmount)}</td>
+                        <td className="px-3 py-2"><StatusBadge status={inv.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {inspectTab === 'spend' && (
+              <div className="max-h-80 overflow-y-auto space-y-2 text-xs">
+                {(inspectedGym.spends || []).map((s: any) => (
+                  <div key={s.id} className="flex items-center justify-between rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2">
+                    <div>
+                      <p className="font-medium text-[#CDB4DB]">{s.categoryName || s.category || 'Spend'} · {s.vendor || s.notes || '—'}</p>
+                      <p className="text-[#8996AD]">{formatDate(s.date)} · {s.paymentMode}</p>
+                    </div>
+                    <span className="font-semibold text-rose-300 tabular-nums">{formatCurrency(s.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {inspectTab === 'enquiries' && (
+              <div className="max-h-80 overflow-y-auto space-y-2 text-xs">
+                {(inspectedGym.enquiries || []).map((enq: any) => (
+                  <div key={enq.id} className="flex items-center justify-between rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2">
+                    <div>
+                      <p className="font-medium text-[#CDB4DB]">{enq.name} · {enq.phone}</p>
+                      <p className="text-[#8996AD]">{enq.source} · Follow-up {enq.followUpDate ? formatDate(enq.followUpDate) : '—'}</p>
+                    </div>
+                    <StatusBadge status={enq.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {inspectTab === 'activity' && (
+              <div className="max-h-80 overflow-y-auto space-y-2 text-xs">
+                {(inspectedGym.activity || []).map((a: any) => (
+                  <div key={a.id} className="flex items-center justify-between rounded-xl border border-[#CDB4DB]/[0.06] bg-[#151F35] px-3 py-2">
+                    <div>
+                      <p className="font-medium text-[#CDB4DB]">{a.action} · {a.entityName || a.module}</p>
+                      <p className="text-[#8996AD]">By {a.actorName}</p>
+                    </div>
+                    <span className="text-[#8996AD] tabular-nums">{formatDateTime(a.createdAt)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteGymTarget)}
+        onClose={() => {
+          setDeleteGymTarget(null);
+          setDeleteConfirmText('');
+        }}
+        title={`Permanently delete ${deleteGymTarget?.name || 'gym'}`}
+        maxWidth="sm"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!deleteGymTarget || deleteConfirmText.trim() !== 'DELETE') return;
+            const target = deleteGymTarget;
+            setDeleteGymTarget(null);
+            setDeleteConfirmText('');
+            setReauthAction({
+              label: `Permanently delete ${target.name} (irreversible)`,
+              run: async () => {
+                await saFetch(`/gyms/${target.id}/permanent`, {
+                  method: 'DELETE',
+                  body: JSON.stringify({ confirm: 'DELETE' }),
+                });
+                toast({ title: `${target.name} permanently deleted`, variant: 'success' });
+                loadTabData();
+              },
+            });
+          }}
+          className="space-y-3 text-xs"
+        >
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-rose-200">
+            This permanently deletes <strong>{deleteGymTarget?.name}</strong> and all associated members, invoices, attendance logs, staff accounts, and settings. This action cannot be undone.
+          </div>
+          <label className="block space-y-1">
+            <span className="text-[#8996AD]">Type DELETE to confirm</span>
+            <input
+              type="text"
+              required
+              placeholder="DELETE"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteGymTarget(null);
+                setDeleteConfirmText('');
+              }}
+              className="rounded-lg border border-[#CDB4DB]/[0.1] px-4 py-2 text-xs text-[#CDB4DB]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={deleteConfirmText.trim() !== 'DELETE'}
+              className="rounded-lg bg-rose-500 px-4 py-2 text-xs font-semibold text-[#0A1020] disabled:opacity-40"
+            >
+              Continue to Re-Auth
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(reauthAction)}
+        onClose={() => setReauthAction(null)}
+        title={reauthAction?.label || 'Re-authentication required'}
+        maxWidth="sm"
+      >
+        <form onSubmit={handleReauthSubmit} className="space-y-3">
+          <input
+            type="password"
+            required
+            placeholder="Super Admin password"
+            value={reauthPass}
+            onChange={(e) => setReauthPass(e.target.value)}
+            className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
+          />
+          {adminUser.totpEnabled && (
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              required
+              placeholder="6-digit 2FA code"
+              value={reauthTotp}
+              onChange={(e) => setReauthTotp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
+            />
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setReauthAction(null)} className="rounded-lg border border-[#CDB4DB]/[0.1] px-4 py-2 text-xs">
+              Cancel
+            </button>
+            <button type="submit" className="rounded-lg bg-[#ffc8dd] px-4 py-2 text-xs font-semibold text-[#0A1020]">
+              Confirm
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

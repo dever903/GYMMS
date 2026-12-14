@@ -1,0 +1,6 @@
+# Cursor Project Rules — GYM OS & Multi-Tenant Royal Website Engine
+
+Every new page and section uses `.container`, the shared heading styles, and the shared header (`LuxurySiteHeader`) and bottom nav (`LuxuryMobileBottomHeader`).
+Never add `word-break: break-all`, `overflow-wrap: anywhere` on headings or text, ellipsis (`truncate` / `text-overflow: ellipsis`) on gym names, headings or nav labels, fixed horizontal padding (`px-[80px]`), raw `100vh`, or a hamburger menu (`lux-mobile-burger`, `icon-morph-bars`).
+Always run `node scripts/check-css-rules.mjs` and `node scripts/responsive-audit.mjs` before completing UI work.
+See `RESPONSIVE_RULES.md` for full guidelines.

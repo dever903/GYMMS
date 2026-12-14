@@ -1,0 +1,304 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { logActivity } from '../lib/luxury-store';
+import { prisma } from '../lib/prisma';
+import { getGymFeatureFlags, getOrCreateGymCodeEntry } from '../lib/superadmin-store';
+import {
+  createMachine,
+  deleteMachine,
+  getOrCreateWebsiteConfig,
+  isWebsiteEditLocked,
+  listMachines,
+  markCustomDomainVerified,
+  publishWebsiteConfig,
+  reorderMachines,
+  revertWebsiteDraft,
+  saveWebsiteDraft,
+  updateMachine,
+} from '../lib/website-store';
+import { requireAuth, requireModulePermission, requireTenant } from '../middleware/auth';
+import { AppError, asyncHandler } from '../utils/errors';
+
+const router = Router();
+
+router.use(requireAuth, requireTenant);
+
+function ensureWebsiteEnabled(gymId: string) {
+  const flags = getGymFeatureFlags(gymId);
+  if (flags.modules.websiteBuilder === false) {
+    throw new AppError(403, 'FEATURE_DISABLED', 'Website Builder is disabled for this gym by Super Admin');
+  }
+}
+
+function ensureWebsiteEditable(gymId: string) {
+  ensureWebsiteEnabled(gymId);
+  const cfg = getOrCreateWebsiteConfig(gymId);
+  if (isWebsiteEditLocked(cfg)) {
+    throw new AppError(
+      403,
+      'WEBSITE_LOCKED',
+      'Website setup is completed and locked. Ask Super Admin to unlock editing.'
+    );
+  }
+}
+
+const machineSchema = z.object({
+  name: z.string().min(2).max(120),
+  category: z.string().min(1).max(60),
+  muscleGroup: z.string().min(1).max(60),
+  description: z.string().max(400).optional().default(''),
+  image: z.string().max(5_000_000).optional().default(''),
+  isActive: z.boolean().optional().default(true),
+});
+
+const PRESET_MACHINES: Array<{ name: string; category: string; muscleGroup: string; description: string }> = [
+  { name: 'Commercial Treadmill', category: 'Cardio', muscleGroup: 'Cardio / Full Body', description: 'Incline-capable motorized running deck with heart-rate telemetry.' },
+  { name: '45° Leg Press', category: 'Strength', muscleGroup: 'Legs', description: 'Plate-loaded heavy sled for quads, glutes, and calves.' },
+  { name: 'Power Squat Rack', category: 'Free Weights', muscleGroup: 'Full Body', description: 'Competition-grade rack with safety spotter arms and pull-up bar.' },
+  { name: 'Lat Pulldown & Low Row', category: 'Cable', muscleGroup: 'Back', description: 'Dual-pulley cable station for vertical and horizontal back pulls.' },
+  { name: 'Functional Cable Crossover', category: 'Cable', muscleGroup: 'Chest / Shoulders', description: 'Adjustable dual-stack cable columns for flyes, presses, and core work.' },
+  { name: 'Smith Machine', category: 'Strength', muscleGroup: 'Full Body', description: 'Counterbalanced guided barbell track for controlled compound lifts.' },
+];
+
+// GET /api/website/config
+router.get(
+  '/config',
+  requireModulePermission('settings', 'view', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const flags = getGymFeatureFlags(gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, slug: true, gymCode: true } });
+    const config = getOrCreateWebsiteConfig(gymId, gym?.name, gym?.gymCode);
+    const machines = listMachines(gymId, false, gym?.gymCode ?? config.gymCode);
+    res.json({
+      success: true,
+      data: {
+        gymSlug: gym?.slug ?? '',
+        gymName: gym?.name ?? '',
+        gymCode: gym?.gymCode ?? config.gymCode ?? null,
+        websiteFeatures: {
+          wbTemplates: flags.modules.wbTemplates !== false,
+          wbThemeColors: flags.modules.wbThemeColors !== false,
+          wbHeroEditor: flags.modules.wbHeroEditor !== false,
+          wbStickersShapes: flags.modules.wbStickersShapes !== false,
+          wbAboutEditor: flags.modules.wbAboutEditor !== false,
+          wbMachinesEditor: flags.modules.wbMachinesEditor !== false,
+          wbGalleryEditor: flags.modules.wbGalleryEditor !== false,
+          wbContactTimings: flags.modules.wbContactTimings !== false,
+          wbSeoDomain: flags.modules.wbSeoDomain !== false,
+          wbPublish: flags.modules.wbPublish !== false,
+        },
+        config,
+        machines,
+      },
+    });
+  })
+);
+
+// PUT /api/website/draft
+router.put(
+  '/draft',
+  requireModulePermission('settings', 'edit', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
+    try {
+      const updated = saveWebsiteDraft(gymId, req.body ?? {}, gym?.name, gym?.gymCode);
+      res.json({ success: true, data: { config: updated } });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'DOMAIN_TAKEN') {
+        throw new AppError(409, 'DOMAIN_TAKEN', 'This custom domain is already connected to another gym');
+      }
+      if (err instanceof Error && err.message === 'GYM_CODE_MISMATCH') {
+        throw new AppError(403, 'GYM_CODE_MISMATCH', 'Website data is isolated to this gym 6-digit code.');
+      }
+      throw err;
+    }
+  })
+);
+
+// POST /api/website/publish (requires valid lifetime 6-digit gymCode)
+router.post(
+  '/publish',
+  requireModulePermission('settings', 'edit', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const { gymCode: submittedCode } = z
+      .object({
+        gymCode: z
+          .string()
+          .trim()
+          .regex(/^\d{6}$/, 'Enter your 6-digit Gym Code before publishing'),
+      })
+      .parse(req.body ?? {});
+
+    const gym = await prisma.gym.findUnique({
+      where: { id: gymId },
+      select: { name: true, slug: true, gymCode: true },
+    });
+    if (!gym) throw new AppError(404, 'GYM_NOT_FOUND', 'Gym not found');
+
+    let effectiveGymCode = gym.gymCode;
+    if (effectiveGymCode) {
+      if (effectiveGymCode !== submittedCode) {
+        throw new AppError(
+          403,
+          'INVALID_GYM_CODE',
+          'The 6-digit Gym Code does not match this gym. Assigned codes can never be changed.'
+        );
+      }
+    } else {
+      const conflict = await prisma.gym.findFirst({
+        where: { gymCode: submittedCode, NOT: { id: gymId } },
+        select: { id: true },
+      });
+      if (conflict) {
+        throw new AppError(409, 'GYM_CODE_TAKEN', 'This 6-digit Gym Code is already assigned to another gym');
+      }
+      await prisma.gym.update({ where: { id: gymId }, data: { gymCode: submittedCode } });
+      getOrCreateGymCodeEntry(gymId, submittedCode);
+      effectiveGymCode = submittedCode;
+    }
+
+    const published = publishWebsiteConfig(gymId, gym.name, effectiveGymCode);
+
+    logActivity({
+      gymId,
+      actorId: req.user!.sub,
+      actorName: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'WEBSITE_PUBLISHED',
+      module: 'websiteBuilder',
+      entityType: 'GymWebsiteConfig',
+      entityId: gymId,
+      entityName: gym?.name ?? gymId,
+      before: null,
+      after: { templateId: published.templateId, publishedAt: published.publishedAt },
+      reason: null,
+      ip: req.ip ?? '127.0.0.1',
+      device: String(req.headers['user-agent'] ?? 'Web').slice(0, 60),
+      isSuspicious: false,
+    });
+
+    res.json({
+      success: true,
+      data: { config: published, publicUrl: `/site/${gym?.slug ?? ''}` },
+    });
+  })
+);
+
+// POST /api/website/revert
+router.post(
+  '/revert',
+  requireModulePermission('settings', 'edit', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true } });
+    const reverted = revertWebsiteDraft(gymId, gym?.name);
+    res.json({ success: true, data: { config: reverted } });
+  })
+);
+
+// POST /api/website/verify-domain
+router.post(
+  '/verify-domain',
+  requireModulePermission('settings', 'edit', ['SUPER_ADMIN', 'GYM_OWNER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const { domain } = z.object({ domain: z.string().min(3).max(120) }).parse(req.body);
+    try {
+      saveWebsiteDraft(gymId, { customDomain: domain });
+      const verified = markCustomDomainVerified(gymId, true);
+      res.json({ success: true, data: { config: verified, verified: true } });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'DOMAIN_TAKEN') {
+        throw new AppError(409, 'DOMAIN_TAKEN', 'This custom domain is already connected to another gym');
+      }
+      throw err;
+    }
+  })
+);
+
+// Machines CRUD
+router.get(
+  '/machines',
+  requireModulePermission('settings', 'view', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEnabled(gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { gymCode: true } });
+    res.json({ success: true, data: { machines: listMachines(gymId, false, gym?.gymCode) } });
+  })
+);
+
+router.post(
+  '/machines',
+  requireModulePermission('settings', 'add', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { gymCode: true } });
+    const body = machineSchema.parse(req.body);
+    const machine = createMachine(gymId, body, gym?.gymCode);
+    res.status(201).json({ success: true, data: { machine } });
+  })
+);
+
+router.post(
+  '/machines/bulk-preset',
+  requireModulePermission('settings', 'add', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { gymCode: true } });
+    const existing = new Set(listMachines(gymId, false, gym?.gymCode).map((m) => m.name.toLowerCase()));
+    const created = PRESET_MACHINES.filter((p) => !existing.has(p.name.toLowerCase())).map((p) =>
+      createMachine(gymId, p, gym?.gymCode)
+    );
+    res.status(201).json({ success: true, data: { created, machines: listMachines(gymId, false, gym?.gymCode) } });
+  })
+);
+
+router.put(
+  '/machines/reorder',
+  requireModulePermission('settings', 'edit', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const { orderedIds } = z.object({ orderedIds: z.array(z.string()) }).parse(req.body);
+    const machines = reorderMachines(gymId, orderedIds);
+    res.json({ success: true, data: { machines } });
+  })
+);
+
+router.put(
+  '/machines/:id',
+  requireModulePermission('settings', 'edit', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const patch = machineSchema.partial().parse(req.body);
+    const updated = updateMachine(gymId, String(req.params.id), patch);
+    if (!updated) throw new AppError(404, 'MACHINE_NOT_FOUND', 'Machine not found');
+    res.json({ success: true, data: { machine: updated } });
+  })
+);
+
+router.delete(
+  '/machines/:id',
+  requireModulePermission('settings', 'delete', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId!;
+    ensureWebsiteEditable(gymId);
+    const ok = deleteMachine(gymId, String(req.params.id));
+    if (!ok) throw new AppError(404, 'MACHINE_NOT_FOUND', 'Machine not found');
+    res.json({ success: true, data: { deleted: true } });
+  })
+);
+
+export default router;

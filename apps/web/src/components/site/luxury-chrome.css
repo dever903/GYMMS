@@ -1,0 +1,869 @@
+/* ============================================================================
+ * LUXURY SITE CHROME — Shared tokens, motion language & 60fps GPU effects
+ * Driven by CSS variables so accent, speeds, and intensity are 1-place editable.
+ * ============================================================================ */
+
+.luxury-chrome-scope {
+  --accent: var(--site-primary, #a64dff);
+  --accent-ink: var(--site-primary-ink, var(--accent));
+  --accent-glow: color-mix(in srgb, var(--accent) 42%, transparent);
+  --luxury-bg: var(--site-bg, #0b0b0d);
+  --luxury-surface: var(--site-card, #111114);
+  --luxury-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* MOTION INTENSITY: subtle (0.75) | normal (1) | bold (1.35) */
+  --motion-intensity: 0.85;
+  overflow: visible;
+}
+
+/* ---------- 1. Header Entrance & Glass Surface ---------- */
+@keyframes luxHeaderDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lux-header-enter {
+  animation: luxHeaderDrop 420ms var(--luxury-ease) both;
+}
+
+.lux-header-stagger {
+  opacity: 1;
+  animation: luxHeaderDrop 420ms var(--luxury-ease) both;
+  animation-delay: var(--stagger, 0ms);
+}
+
+.lux-header-glass {
+  container-type: inline-size;
+  overflow: visible;
+  background: var(--site-header-bg, rgba(11, 11, 13, 0.88));
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid var(--site-border, rgba(255, 255, 255, 0.1));
+  transition:
+    height 340ms var(--luxury-ease),
+    background-color 340ms var(--luxury-ease),
+    box-shadow 340ms var(--luxury-ease),
+    transform 360ms var(--luxury-ease),
+    border-color 340ms var(--luxury-ease);
+}
+
+.lux-header-glass.is-scrolled {
+  background: var(--site-header-bg, rgba(11, 11, 13, 0.78));
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 var(--site-border, rgba(255, 255, 255, 0.08)),
+    0 12px 32px -12px rgba(0, 0, 0, 0.25);
+  border-bottom-color: var(--site-border, rgba(255, 255, 255, 0.07));
+}
+
+.lux-header-glass.is-hidden {
+  transform: translateY(-100%);
+}
+
+/* ---------- 2. Header Animated Conic Border Hairline ---------- */
+@property --lux-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes luxConicSpin {
+  to {
+    --lux-angle: 360deg;
+  }
+}
+
+.lux-conic-hairline {
+  position: relative;
+}
+
+.lux-conic-hairline::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(from var(--lux-angle), transparent 0deg, var(--accent) 40deg, transparent 90deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.45;
+  pointer-events: none;
+  animation: luxConicSpin 12s linear infinite;
+}
+
+/* ---------- 3. Logo Breathing Glow + Shimmer Sweep ---------- */
+@keyframes luxBreath {
+  0%, 100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: 0 0 18px 1px var(--accent-glow);
+  }
+}
+
+.lux-logo-box {
+  animation: luxBreath 5s ease-in-out infinite;
+  transition: transform 320ms var(--luxury-ease), box-shadow 320ms var(--luxury-ease);
+}
+
+.lux-logo-link:hover .lux-logo-box {
+  transform: translateY(-2px) rotate(-8deg);
+  box-shadow: 0 6px 20px -4px var(--accent-glow);
+}
+
+.lux-logo-shimmer {
+  background-image: linear-gradient(110deg, currentColor 35%, var(--accent) 50%, currentColor 65%);
+  background-size: 220% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition: background-position 650ms var(--luxury-ease), color 300ms;
+}
+
+.lux-logo-link:hover .lux-logo-shimmer {
+  background-position: 0% 0;
+  color: transparent;
+}
+
+/* ---------- 4. Nav Item Micro-Interaction & Sliding Pill ---------- */
+.lux-nav-link {
+  position: relative;
+  transition:
+    color 260ms var(--luxury-ease),
+    transform 260ms var(--luxury-ease),
+    letter-spacing 260ms var(--luxury-ease),
+    text-shadow 260ms var(--luxury-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lux-nav-link:hover {
+    color: var(--site-text, #ffffff);
+    transform: translateY(-1px);
+    letter-spacing: 0.17em;
+    text-shadow: 0 0 14px var(--accent-glow);
+  }
+}
+
+.lux-sliding-indicator {
+  transition:
+    transform 360ms var(--luxury-ease),
+    width 360ms var(--luxury-ease),
+    opacity 220ms ease;
+}
+
+/* ---------- 5. Premium CTA Button (Shimmer, Outer Pulse, Magnetic, Ripple) ---------- */
+@keyframes luxCtaShimmer {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  35%, 100% {
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+@keyframes luxOuterRing {
+  0%, 100% {
+    box-shadow: 0 0 0 0 var(--accent-glow);
+  }
+  50% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+.lux-cta-btn {
+  position: relative;
+  overflow: visible;
+  background: linear-gradient(120deg, var(--accent), color-mix(in srgb, var(--accent) 72%, #ffffff));
+  box-shadow: 0 0 22px -2px var(--accent-glow);
+  transition: transform 220ms var(--luxury-ease), box-shadow 260ms var(--luxury-ease);
+  animation: luxOuterRing 4s ease-in-out infinite;
+}
+
+.lux-cta-btn.is-resizing,
+.lux-cta-btn.is-resizing * {
+  transition: none !important;
+  user-select: none !important;
+}
+
+/* Shimmer & click ripples live in an inner clipped layer so outer glow and handles are never cut off */
+.lux-cta-shimmer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lux-cta-shimmer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 42%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.36), transparent);
+  animation: luxCtaShimmer 4.2s var(--luxury-ease) infinite;
+  pointer-events: none;
+}
+
+.lux-cta-btn:active {
+  transform: scale(0.97) !important;
+}
+
+/* Removed burger icon transitions (no hamburger navigation) */
+
+/* ---------- 7. Footer: Flowing Top Divider, Ambient Glows & Grain ---------- */
+@keyframes luxDividerStreak {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.lux-footer-divider {
+  position: relative;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+  overflow: hidden;
+}
+
+.lux-footer-divider::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 34%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: luxDividerStreak 5s linear infinite;
+}
+
+@keyframes luxAmbientDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(40px, -28px, 0) scale(1.08);
+  }
+}
+
+.lux-ambient-orb {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--accent-glow), transparent 70%);
+  filter: blur(70px);
+  opacity: 0.24;
+  pointer-events: none;
+  animation: luxAmbientDrift 20s ease-in-out infinite;
+}
+
+.lux-grain-overlay {
+  position: absolute;
+  inset: 0;
+  opacity: 0.035;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ---------- 8. Footer Scroll Reveal & Spotlight Border Cards ---------- */
+.lux-reveal-col {
+  opacity: 0;
+  transform: translateY(24px);
+  filter: blur(6px);
+  transition:
+    opacity 620ms var(--luxury-ease),
+    transform 620ms var(--luxury-ease),
+    filter 620ms var(--luxury-ease);
+  transition-delay: var(--col-delay, 0ms);
+}
+
+.lux-reveal-col.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+  filter: blur(0);
+}
+
+.lux-spotlight-col {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(17, 17, 20, 0.55);
+  transition: border-color 300ms var(--luxury-ease);
+}
+
+.lux-spotlight-col::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), var(--accent-glow), transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 280ms ease;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lux-spotlight-col:hover::before {
+    opacity: 1;
+  }
+}
+
+/* ---------- 9. Footer Link Underline + Slide + Arrow ---------- */
+.lux-footer-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: transform 280ms var(--luxury-ease), color 280ms var(--luxury-ease);
+}
+
+.lux-footer-link .lux-arrow {
+  opacity: 0;
+  transform: translateX(-6px);
+  transition: opacity 260ms var(--luxury-ease), transform 260ms var(--luxury-ease);
+}
+
+.lux-footer-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  height: 1px;
+  width: 0;
+  background: var(--accent);
+  transition: width 320ms var(--luxury-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lux-footer-link:hover {
+    color: var(--accent);
+    transform: translateX(6px);
+  }
+  .lux-footer-link:hover .lux-arrow {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  .lux-footer-link:hover::after {
+    width: 100%;
+  }
+}
+
+/* ---------- 10. Tagline Shimmer & Back-to-Top Float ---------- */
+@keyframes luxTaglineShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.lux-tagline-shimmer {
+  background: linear-gradient(90deg, var(--site-muted, #9ca3af) 0%, var(--site-text, #ffffff) 35%, var(--accent-ink, #a64dff) 50%, var(--site-text, #ffffff) 65%, var(--site-muted, #9ca3af) 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: luxTaglineShimmer 8s linear infinite;
+}
+
+@keyframes luxArrowFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.lux-top-btn:hover .lux-top-arrow {
+  animation: luxArrowFloat 1s ease-in-out infinite;
+}
+
+/* ---------- 11. About Page Motion, Spotlight & Owner Glow ---------- */
+.about-reveal {
+  opacity: 0;
+  transform: translateY(22px);
+  filter: blur(5px);
+  transition:
+    opacity 640ms var(--luxury-ease),
+    transform 640ms var(--luxury-ease),
+    filter 640ms var(--luxury-ease);
+  transition-delay: var(--reveal-delay, 0ms);
+}
+
+.about-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+  filter: blur(0);
+}
+
+@keyframes aboutOwnerFloatGlow {
+  0%, 100% {
+    box-shadow: 0 0 28px -4px var(--accent-glow), 0 18px 40px -16px rgba(0, 0, 0, 0.8);
+  }
+  50% {
+    box-shadow: 0 0 48px 2px var(--accent-glow), 0 22px 48px -16px rgba(0, 0, 0, 0.85);
+  }
+}
+
+.about-owner-frame {
+  animation: aboutOwnerFloatGlow 5.5s ease-in-out infinite;
+  transition: transform 420ms var(--luxury-ease), box-shadow 420ms var(--luxury-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .about-owner-frame:hover {
+    transform: perspective(900px) rotateY(-2.5deg) rotateX(1.5deg) scale(1.012);
+  }
+}
+
+.about-heading-underline {
+  height: 2px;
+  width: 0;
+  background: linear-gradient(90deg, var(--accent), transparent);
+  transition: width 680ms var(--luxury-ease) 140ms;
+}
+
+.about-reveal.is-visible .about-heading-underline {
+  width: 72px;
+}
+
+.about-spotlight-card {
+  position: relative;
+  transition: transform 360ms var(--luxury-ease), border-color 360ms var(--luxury-ease);
+}
+
+.about-spotlight-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), var(--accent-glow), transparent 72%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 280ms ease;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .about-spotlight-card:hover {
+    transform: translateY(-4px);
+  }
+  .about-spotlight-card:hover::before {
+    opacity: 1;
+  }
+  .about-trainer-card:hover .about-trainer-img {
+    transform: scale(1.06);
+  }
+  .about-trainer-card:hover .about-trainer-bio {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.about-trainer-img {
+  transition: transform 520ms var(--luxury-ease);
+}
+
+.about-trainer-bio {
+  transform: translateY(100%);
+  opacity: 0;
+  transition: transform 380ms var(--luxury-ease), opacity 340ms var(--luxury-ease);
+}
+
+/* ---------- 12. Responsive Device Adaptation & Hero Container Queries ---------- */
+.site-responsive-root {
+  max-width: 100%;
+  overflow-x: clip;
+  --heading-h1: clamp(1.35rem, 0.7rem + 4.2cqw, 4.2rem);
+  --heading-h2: clamp(1.18rem, 0.7rem + 2.6cqw, 2.75rem);
+  --heading-h3: clamp(0.98rem, 0.82rem + 0.65cqw, 1.3rem);
+  --step--1: clamp(0.8rem, 0.76rem + 0.2cqw, 0.94rem);
+  --step-0: clamp(0.88rem, 0.82rem + 0.3cqw, 1.1rem);
+  --step-2: clamp(1.1rem, 0.88rem + 1.1cqw, 1.75rem);
+}
+
+/* Shared responsive header, footer, bottom bar & container queries */
+.lux-desktop-nav {
+  display: flex;
+}
+
+.luxury-header-cta-slot {
+  display: block;
+}
+
+/* Footer Bottom Margin & Back-to-Top Safe Positioning above Fixed Bottom Nav */
+.lux-footer-safe {
+  padding-top: var(--space-2xl);
+  padding-bottom: calc(var(--space-lg) + 64px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 821px) {
+  .lux-footer-safe {
+    padding-bottom: var(--space-xl);
+  }
+}
+
+.lux-desktop-nav {
+  display: flex;
+}
+
+.luxury-header-cta-slot {
+  display: block;
+}
+
+.lux-brand-name {
+  font-family: var(--site-font-heading);
+  font-size: clamp(1.1rem, 0.9rem + 1.5cqw, 1.6rem);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.lux-brand-tagline {
+  display: block;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* Fixed Bottom Navigation Header (5 equal columns, active when desktop nav collapsed or < 820px) */
+.lux-bottom-header {
+  display: none;
+  container-type: inline-size;
+  padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  transition: transform 280ms var(--luxury-ease), opacity 220ms ease;
+}
+
+.lux-bottom-header.is-hidden {
+  transform: translateY(100%);
+}
+
+.lux-bottom-nav-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  width: 100%;
+  align-items: stretch;
+}
+
+.lux-bottom-nav-item {
+  min-width: 0;
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 2px;
+  position: relative;
+  text-decoration: none;
+}
+
+.lux-bottom-nav-label {
+  font-size: clamp(9px, 2.6cqw, 12px);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  font-weight: 600;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+
+@container (max-width: 359px) {
+  .lux-bottom-nav-label {
+    text-transform: none;
+    letter-spacing: 0.01em;
+  }
+  .lux-bottom-nav-item {
+    gap: 2px;
+  }
+}
+
+/* Content-driven collapse: desktop nav shows ONLY when it fits */
+[data-nav-collapsed='true'] .lux-desktop-nav {
+  display: none !important;
+}
+
+@container (max-width: 820px) {
+  .lux-desktop-nav {
+    display: none !important;
+  }
+}
+
+@container (max-width: 767px) {
+  .lux-brand-tagline {
+    display: none !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .lux-brand-tagline {
+    display: none !important;
+  }
+}
+
+@container (max-width: 639px) {
+  .luxury-header-cta-slot {
+    display: none !important;
+  }
+}
+
+@media (max-width: 639px) {
+  .luxury-header-cta-slot {
+    display: none !important;
+  }
+}
+
+.lux-phone-call-btn {
+  display: none;
+}
+
+@container (max-width: 639px) {
+  .lux-phone-call-btn {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 639px) {
+  .lux-phone-call-btn {
+    display: inline-flex;
+  }
+}
+
+/* When ResizeObserver collapses top desktop nav, show bottom bar automatically */
+.site-responsive-root[data-nav-collapsed='true'] .lux-bottom-header {
+  display: block;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+
+.site-responsive-root[data-nav-collapsed='true'] {
+  padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+}
+
+[data-preview-device] .site-responsive-root[data-nav-collapsed='true'] .lux-bottom-header {
+  position: sticky !important;
+  bottom: 0;
+}
+
+[data-preview-device] .site-responsive-root[data-nav-collapsed='true'] {
+  padding-bottom: 0;
+}
+
+@media (max-width: 820px) {
+  .lux-bottom-header {
+    display: block;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+  }
+  .site-responsive-root {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+[data-preview-device='mobile'] .lux-bottom-header,
+[data-preview-device='tablet'] .lux-bottom-header {
+  display: block !important;
+  position: sticky !important;
+  bottom: 0;
+}
+
+[data-preview-device='mobile'] .site-responsive-root,
+[data-preview-device='tablet'] .site-responsive-root {
+  padding-bottom: 0;
+}
+
+/* Desktop preview mode inside Website Builder always shows desktop top nav & hides mobile bottom bar */
+[data-preview-device='desktop'] .lux-desktop-nav {
+  display: flex !important;
+  gap: clamp(0.45rem, 1.3cqw, 1.5rem) !important;
+  font-size: clamp(0.62rem, 0.9cqw, 0.85rem) !important;
+  letter-spacing: clamp(0.05em, 0.14cqw, 0.14em) !important;
+}
+
+[data-preview-device='desktop'] .luxury-header-cta-slot {
+  display: block !important;
+}
+
+[data-preview-device='desktop'] .lux-cta-btn {
+  padding-inline: clamp(10px, 1.8cqw, 20px) !important;
+  font-size: clamp(9.5px, 1.15cqw, 12px) !important;
+}
+
+[data-preview-device='desktop'] .lux-bottom-header {
+  display: none !important;
+}
+
+[data-preview-device='desktop'] .lux-phone-call-btn {
+  display: none !important;
+}
+
+[data-preview-device='desktop'] .site-responsive-root {
+  padding-bottom: 0 !important;
+}
+
+/* Hero canvas scales text proportionally on >=640px and stacks cleanly below image on <640px (zero crop!) */
+.hc-hero-zone {
+  position: absolute;
+  left: var(--hc-left, 5%);
+  top: clamp(5%, calc(var(--hc-top, 18%) * 0.42), 18%);
+  bottom: 5%;
+  width: var(--hc-width, 42%);
+  max-width: calc(100% - var(--hc-left, 5%) - 4%);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(4px, 0.85cqw, 12px);
+}
+
+.hc-hero-h1 {
+  font-size: clamp(0.9rem, 2.45cqw, 2.8rem);
+  line-height: 1.02;
+}
+
+.hc-hero-sub {
+  font-size: clamp(0.6rem, 0.94cqw, 0.94rem);
+  line-height: 1.4;
+}
+
+.hc-hero-cta {
+  font-size: clamp(0.58rem, 0.85cqw, 0.85rem);
+  padding: clamp(5px, 0.5cqw, 10px) clamp(12px, 1.25cqw, 24px);
+}
+
+@container (max-width: 639px) {
+  .hc-hero-zone {
+    position: static !important;
+    bottom: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    gap: 10px !important;
+    padding: 18px clamp(16px, 5cqw, 64px) 24px !important;
+    background: var(--site-bg, #0b0b0d) !important;
+    border-top: 1px solid var(--site-border, rgba(255, 255, 255, 0.1));
+  }
+  .hc-hero-zone:not([data-builder-preview='true']) h1,
+  .hc-hero-zone:not([data-builder-preview='true']) p,
+  .hc-hero-zone:not([data-builder-preview='true']) a {
+    transform: none !important;
+    width: auto !important;
+    max-width: 100% !important;
+    white-space: normal !important;
+  }
+  .hc-hero-zone .hc-hero-line1,
+  .hc-hero-zone .hc-hero-line2 {
+    color: var(--site-text) !important;
+  }
+  .hc-hero-zone .hc-hero-line2-accent {
+    color: var(--site-primary-ink, var(--site-primary)) !important;
+  }
+  .hc-hero-img-wrap {
+    transform: none !important;
+  }
+  .hc-hero-zone .hc-hero-sub {
+    color: var(--site-muted) !important;
+    font-size: 0.875rem !important;
+    line-height: 1.55 !important;
+  }
+  .hc-hero-zone .hc-hero-phone {
+    color: var(--site-text) !important;
+  }
+  .hc-hero-h1 {
+    font-size: 1.5rem !important;
+    line-height: 1.06 !important;
+  }
+  .hc-hero-cta {
+    font-size: 0.78rem !important;
+    padding: 0.65rem 1.25rem !important;
+  }
+}
+
+/* Desktop preview mode inside Website Builder always stays overlaid even in narrow split panes */
+[data-preview-device='desktop'] .hc-hero-zone {
+  position: absolute !important;
+  left: var(--hc-left, 5%) !important;
+  top: clamp(5%, calc(var(--hc-top, 18%) * 0.42), 18%) !important;
+  bottom: 5% !important;
+  width: var(--hc-width, 42%) !important;
+  max-width: calc(100% - var(--hc-left, 5%) - 4%) !important;
+  justify-content: center !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border-top: none !important;
+}
+
+/* Website Builder Mobile (390px) & Tablet (768px) Preview overrides */
+[data-preview-device='mobile'] .grid,
+[data-preview-device='mobile'] .r-split {
+  grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
+}
+
+[data-preview-device='tablet'] .grid.lg\:grid-cols-4,
+[data-preview-device='tablet'] .grid.lg\:grid-cols-3,
+[data-preview-device='tablet'] .grid.lg\:grid-cols-12,
+[data-preview-device='tablet'] .grid.md\:grid-cols-3 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+
+[data-preview-device='tablet'] .lg\:col-span-5,
+[data-preview-device='tablet'] .lg\:col-span-6,
+[data-preview-device='tablet'] .lg\:col-span-7,
+[data-preview-device='tablet'] .md\:col-span-4,
+[data-preview-device='tablet'] .md\:col-span-8 {
+  grid-column: span 2 / span 2 !important;
+}
+
+/* ---------- 13. Focus Rings & Reduced Motion ---------- */
+.luxury-chrome-scope a:focus-visible,
+.luxury-chrome-scope button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lux-header-enter,
+  .lux-header-stagger,
+  .lux-conic-hairline::after,
+  .lux-logo-box,
+  .lux-cta-btn,
+  .lux-cta-shimmer::after,
+  .lux-footer-divider::after,
+  .lux-ambient-orb,
+  .lux-tagline-shimmer,
+  .about-owner-frame,
+  .lux-top-btn:hover .lux-top-arrow {
+    animation: none !important;
+  }
+  .lux-reveal-col,
+  .about-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none !important;
+  }
+  .about-heading-underline {
+    width: 72px !important;
+    transition: none !important;
+  }
+}
