@@ -119,6 +119,35 @@ export const ALL_FEATURE_MODULES = [
   'wbPublish',
 ] as const;
 
+export interface PlatformProblemRecord {
+  id: string;
+  severity: 'critical' | 'high' | 'medium';
+  category: 'backend' | 'database' | 'deploy' | 'email' | 'storage' | 'owner' | 'security';
+  gymId: string | null;
+  gymName: string | null;
+  title: string;
+  details: string;
+  copyMessage: string;
+  status: 'open' | 'resolved';
+  occurrenceCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+}
+
+export interface ImageAuditRecord {
+  id: string;
+  gymId: string;
+  gymName: string;
+  gymCode: string | null;
+  action: 'added' | 'deleted';
+  target: 'member' | 'machine' | 'gallery' | 'logo';
+  label: string;
+  imageUrl: string;
+  createdAt: string;
+}
+
 const state: {
   superAdmins: SuperAdminRecord[];
   gymCodes: GymCodeEntry[];
@@ -126,12 +155,16 @@ const state: {
   mailLogs: MailLogRecord[];
   auditLogs: SuperAdminAuditEntry[];
   platformSettings: PlatformSettings;
+  problems: PlatformProblemRecord[];
+  imageEvents: ImageAuditRecord[];
 } = {
   superAdmins: [],
   gymCodes: [],
   featureFlags: [],
   mailLogs: [],
   auditLogs: [],
+  problems: [],
+  imageEvents: [],
   platformSettings: {
     neonPlanLimitGb: 0.5,
     cloudinaryPlanLimitGb: 25,
@@ -173,6 +206,8 @@ function hydrate(): void {
     if (Array.isArray(raw?.featureFlags)) state.featureFlags = raw.featureFlags;
     if (Array.isArray(raw?.mailLogs)) state.mailLogs = raw.mailLogs;
     if (Array.isArray(raw?.auditLogs)) state.auditLogs = raw.auditLogs;
+    if (Array.isArray(raw?.problems)) state.problems = raw.problems;
+    if (Array.isArray(raw?.imageEvents)) state.imageEvents = raw.imageEvents;
     if (raw?.platformSettings) state.platformSettings = { ...state.platformSettings, ...raw.platformSettings };
   } catch {
     // ignore
@@ -367,5 +402,130 @@ export function purgeGymFromSuperadminStore(gymId: string): void {
   state.gymCodes = state.gymCodes.filter((g) => g.gymId !== gymId);
   state.featureFlags = state.featureFlags.filter((f) => f.gymId !== gymId);
   state.mailLogs = state.mailLogs.filter((m) => m.gymId !== gymId);
+  state.imageEvents = state.imageEvents.filter((e) => e.gymId !== gymId);
   persist();
+}
+
+export function recordProblem(input: {
+  severity: PlatformProblemRecord['severity'];
+  category: PlatformProblemRecord['category'];
+  gymId?: string | null;
+  gymName?: string | null;
+  title: string;
+  details: string;
+  copyMessage?: string;
+}): PlatformProblemRecord {
+  const now = new Date().toISOString();
+  const gymId = input.gymId ?? null;
+  const existing = state.problems.find(
+    (p) => p.status === 'open' && p.category === input.category && p.title === input.title && p.gymId === gymId
+  );
+  if (existing) {
+    existing.occurrenceCount += 1;
+    existing.lastSeenAt = now;
+    existing.details = input.details || existing.details;
+    if (input.copyMessage) existing.copyMessage = input.copyMessage;
+    persist();
+    return existing;
+  }
+  const gymLabel = input.gymName || (gymId ? `Gym (${gymId})` : 'Platform / Server');
+  const defaultCopy =
+    input.copyMessage ||
+    `[${input.severity.toUpperCase()} · ${input.category.toUpperCase()}] ${input.title}\nScope: ${gymLabel}\nDetails: ${input.details}\nTime: ${now}`;
+  const rec: PlatformProblemRecord = {
+    id: `prob_${crypto.randomBytes(6).toString('hex')}`,
+    severity: input.severity,
+    category: input.category,
+    gymId,
+    gymName: input.gymName ?? null,
+    title: input.title,
+    details: input.details,
+    copyMessage: defaultCopy,
+    status: 'open',
+    occurrenceCount: 1,
+    firstSeenAt: now,
+    lastSeenAt: now,
+    resolvedAt: null,
+    resolvedBy: null,
+  };
+  state.problems.unshift(rec);
+  if (state.problems.length > 500) state.problems.length = 500;
+  persist();
+  return rec;
+}
+
+export function listProblems(status: 'open' | 'resolved' | 'all' = 'all'): PlatformProblemRecord[] {
+  // Check live deploy/config health (never auto-closes runtime errors; only flags active missing prod configs)
+  if (process.env.NODE_ENV === 'production') {
+    if (process.env.DEV_IN_MEMORY_DB === 'true') {
+      recordProblem({
+        severity: 'critical',
+        category: 'deploy',
+        title: 'DEV_IN_MEMORY_DB is enabled in production',
+        details: 'Data will not persist across restarts. Set DEV_IN_MEMORY_DB=false and configure DATABASE_URL.',
+      });
+    }
+    if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
+      recordProblem({
+        severity: 'high',
+        category: 'storage',
+        title: 'Cloudinary credentials missing in production',
+        details: 'Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET to prevent base64 storage.',
+      });
+    }
+    if (!process.env.BREVO_API_KEY) {
+      recordProblem({
+        severity: 'high',
+        category: 'email',
+        title: 'BREVO_API_KEY missing in production',
+        details: 'Daily digest reports and OTP verification emails cannot be sent via Brevo without BREVO_API_KEY.',
+      });
+    }
+  }
+  const items = status === 'all' ? state.problems : state.problems.filter((p) => p.status === status);
+  return [...items].sort((a, b) => new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime());
+}
+
+export function resolveProblem(id: string, actorEmail: string): PlatformProblemRecord | null {
+  const item = state.problems.find((p) => p.id === id);
+  if (!item) return null;
+  item.status = 'resolved';
+  item.resolvedAt = new Date().toISOString();
+  item.resolvedBy = actorEmail;
+  persist();
+  return item;
+}
+
+export function reopenProblem(id: string): PlatformProblemRecord | null {
+  const item = state.problems.find((p) => p.id === id);
+  if (!item) return null;
+  item.status = 'open';
+  item.resolvedAt = null;
+  item.resolvedBy = null;
+  persist();
+  return item;
+}
+
+export function recordImageEvent(input: Omit<ImageAuditRecord, 'id' | 'createdAt'>): ImageAuditRecord {
+  const rec: ImageAuditRecord = {
+    id: `img_${crypto.randomBytes(6).toString('hex')}`,
+    ...input,
+    createdAt: new Date().toISOString(),
+  };
+  state.imageEvents.unshift(rec);
+  if (state.imageEvents.length > 2000) state.imageEvents.length = 2000;
+  persist();
+  return rec;
+}
+
+export function listImageEvents(filter?: { gymId?: string; from?: string; to?: string }): ImageAuditRecord[] {
+  const fromMs = filter?.from ? new Date(`${filter.from}T00:00:00.000+05:30`).getTime() : null;
+  const toMs = filter?.to ? new Date(`${filter.to}T23:59:59.999+05:30`).getTime() : null;
+  return state.imageEvents.filter((ev) => {
+    if (filter?.gymId && ev.gymId !== filter.gymId) return false;
+    const ms = new Date(ev.createdAt).getTime();
+    if (fromMs !== null && Number.isFinite(fromMs) && ms < fromMs) return false;
+    if (toMs !== null && Number.isFinite(toMs) && ms > toMs) return false;
+    return true;
+  });
 }

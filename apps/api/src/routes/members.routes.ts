@@ -18,6 +18,8 @@ import {
   setMemberOverride,
 } from '../lib/luxury-store';
 import { prisma } from '../lib/prisma';
+import { recordImageEvent } from '../lib/superadmin-store';
+import { uploadBase64ToCloudinary } from '../utils/cloudinary';
 import { requireAuth, requireModulePermission, requirePermission, requireTenant } from '../middleware/auth';
 import { recordAuditLog } from '../utils/audit';
 import { AppError, asyncHandler } from '../utils/errors';
@@ -563,6 +565,11 @@ router.post(
     const memberCode =
       emptyToUndef(body.memberCode) || `GYM-${String(memberCount + 1).padStart(4, '0')}`;
     const qrToken = `GYMOS-QR-${crypto.randomUUID()}`;
+    const gymInfo = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
+    const rawPhoto = emptyToUndef(body.photoUrl);
+    const resolvedPhoto = rawPhoto
+      ? await uploadBase64ToCloudinary(rawPhoto, `gyms/${gymInfo?.gymCode || gymId}/members`)
+      : null;
 
     const created = await prisma.$transaction(async (tx) => {
       const dobClean = emptyToUndef(body.dateOfBirth);
@@ -578,7 +585,7 @@ router.post(
           gender: body.gender === '' ? null : body.gender ?? null,
           dateOfBirth: dobClean ? new Date(dobClean) : null,
           address: emptyToUndef(body.address) ?? null,
-          photoUrl: emptyToUndef(body.photoUrl) ?? null,
+          photoUrl: resolvedPhoto,
           emergencyContactName: emptyToUndef(body.emergencyContactName) ?? null,
           emergencyContactPhone: emptyToUndef(body.emergencyContactPhone) ?? null,
           notes: emptyToUndef(body.notes) ?? null,
@@ -807,6 +814,33 @@ async function handleMemberUpdate(req: any, res: any) {
     );
   }
 
+  const gymInfoUpdate = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
+  let nextPhotoUrl = body.photoUrl;
+  if (typeof nextPhotoUrl === 'string' && nextPhotoUrl.startsWith('data:image/')) {
+    nextPhotoUrl = await uploadBase64ToCloudinary(nextPhotoUrl, `gyms/${gymInfoUpdate?.gymCode || gymId}/members`);
+  }
+  if (nextPhotoUrl && nextPhotoUrl !== existing.photoUrl) {
+    recordImageEvent({
+      gymId,
+      gymName: gymInfoUpdate?.name || 'Gym',
+      gymCode: gymInfoUpdate?.gymCode ?? null,
+      action: 'added',
+      target: 'member',
+      label: body.fullName || existing.fullName,
+      imageUrl: nextPhotoUrl,
+    });
+  } else if (nextPhotoUrl === null && existing.photoUrl) {
+    recordImageEvent({
+      gymId,
+      gymName: gymInfoUpdate?.name || 'Gym',
+      gymCode: gymInfoUpdate?.gymCode ?? null,
+      action: 'deleted',
+      target: 'member',
+      label: existing.fullName,
+      imageUrl: existing.photoUrl,
+    });
+  }
+
   const updated = await prisma.$transaction(async (tx) => {
     const member = await tx.member.update({
       where: { id: existing.id },
@@ -819,7 +853,7 @@ async function handleMemberUpdate(req: any, res: any) {
         gender: body.gender,
         dateOfBirth: body.dateOfBirth ? new Date(body.dateOfBirth) : undefined,
         address: body.address,
-        photoUrl: body.photoUrl,
+        photoUrl: nextPhotoUrl,
         emergencyContactName: body.emergencyContactName,
         emergencyContactPhone: body.emergencyContactPhone,
         notes: body.notes,

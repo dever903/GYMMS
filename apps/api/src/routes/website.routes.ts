@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { logActivity } from '../lib/luxury-store';
 import { prisma } from '../lib/prisma';
-import { getGymFeatureFlags, getOrCreateGymCodeEntry } from '../lib/superadmin-store';
+import { getGymFeatureFlags, getOrCreateGymCodeEntry, recordImageEvent } from '../lib/superadmin-store';
+import { uploadBase64ToCloudinary } from '../utils/cloudinary';
 import {
   createMachine,
   deleteMachine,
@@ -104,8 +105,57 @@ router.put(
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
+    const folderBase = `gyms/${gym?.gymCode || gymId}`;
+    const payload = { ...(req.body ?? {}) };
+    if (payload.hero?.image) {
+      payload.hero = { ...payload.hero, image: await uploadBase64ToCloudinary(payload.hero.image, `${folderBase}/hero`) };
+    }
+    if (payload.about?.image) {
+      payload.about = { ...payload.about, image: await uploadBase64ToCloudinary(payload.about.image, `${folderBase}/about`) };
+    }
+    if (payload.branding?.logo) {
+      payload.branding = { ...payload.branding, logo: await uploadBase64ToCloudinary(payload.branding.logo, `${folderBase}/branding`) };
+    }
+    if (Array.isArray(payload.galleryItems)) {
+      payload.galleryItems = await Promise.all(
+        payload.galleryItems.map(async (g: { url?: string; caption?: string }) => ({
+          ...g,
+          url: g.url ? await uploadBase64ToCloudinary(g.url, `${folderBase}/gallery`) : g.url,
+        }))
+      );
+    }
     try {
-      const updated = saveWebsiteDraft(gymId, req.body ?? {}, gym?.name, gym?.gymCode);
+      const prevConfig = getOrCreateWebsiteConfig(gymId, gym?.name, gym?.gymCode);
+      const prevGalleryUrls = new Set(((prevConfig.draftConfig as { galleryItems?: Array<{ url?: string }> })?.galleryItems || []).map((x) => x.url).filter(Boolean));
+      const updated = saveWebsiteDraft(gymId, payload, gym?.name, gym?.gymCode);
+      const nextGallery = ((updated.draftConfig as { galleryItems?: Array<{ url?: string; caption?: string }> })?.galleryItems || []);
+      for (const item of nextGallery) {
+        if (item.url && !prevGalleryUrls.has(item.url)) {
+          recordImageEvent({
+            gymId,
+            gymName: gym?.name || 'Gym',
+            gymCode: gym?.gymCode ?? null,
+            action: 'added',
+            target: 'gallery',
+            label: item.caption || 'Gallery photo',
+            imageUrl: item.url,
+          });
+        }
+      }
+      const nextUrls = new Set(nextGallery.map((x) => x.url).filter(Boolean));
+      for (const oldUrl of prevGalleryUrls) {
+        if (oldUrl && !nextUrls.has(oldUrl)) {
+          recordImageEvent({
+            gymId,
+            gymName: gym?.name || 'Gym',
+            gymCode: gym?.gymCode ?? null,
+            action: 'deleted',
+            target: 'gallery',
+            label: 'Gallery photo removed',
+            imageUrl: oldUrl,
+          });
+        }
+      }
       res.json({ success: true, data: { config: updated } });
     } catch (err) {
       if (err instanceof Error && err.message === 'DOMAIN_TAKEN') {
@@ -242,9 +292,23 @@ router.post(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
-    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { gymCode: true } });
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
     const body = machineSchema.parse(req.body);
+    if (body.image) {
+      body.image = await uploadBase64ToCloudinary(body.image, `gyms/${gym?.gymCode || gymId}/machines`);
+    }
     const machine = createMachine(gymId, body, gym?.gymCode);
+    if (machine.image) {
+      recordImageEvent({
+        gymId,
+        gymName: gym?.name || 'Gym',
+        gymCode: gym?.gymCode ?? null,
+        action: 'added',
+        target: 'machine',
+        label: machine.name,
+        imageUrl: machine.image,
+      });
+    }
     res.status(201).json({ success: true, data: { machine } });
   })
 );
@@ -282,9 +346,24 @@ router.put(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
     const patch = machineSchema.partial().parse(req.body);
+    if (patch.image) {
+      patch.image = await uploadBase64ToCloudinary(patch.image, `gyms/${gym?.gymCode || gymId}/machines`);
+    }
     const updated = updateMachine(gymId, String(req.params.id), patch);
     if (!updated) throw new AppError(404, 'MACHINE_NOT_FOUND', 'Machine not found');
+    if (patch.image) {
+      recordImageEvent({
+        gymId,
+        gymName: gym?.name || 'Gym',
+        gymCode: gym?.gymCode ?? null,
+        action: 'added',
+        target: 'machine',
+        label: updated.name,
+        imageUrl: patch.image,
+      });
+    }
     res.json({ success: true, data: { machine: updated } });
   })
 );
@@ -295,8 +374,21 @@ router.delete(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
+    const existingMachine = listMachines(gymId, false, gym?.gymCode).find((m) => m.id === String(req.params.id));
     const ok = deleteMachine(gymId, String(req.params.id));
     if (!ok) throw new AppError(404, 'MACHINE_NOT_FOUND', 'Machine not found');
+    if (existingMachine?.image) {
+      recordImageEvent({
+        gymId,
+        gymName: gym?.name || 'Gym',
+        gymCode: gym?.gymCode ?? null,
+        action: 'deleted',
+        target: 'machine',
+        label: existingMachine.name,
+        imageUrl: existingMachine.image,
+      });
+    }
     res.json({ success: true, data: { deleted: true } });
   })
 );

@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
+import { recordProblem } from '../lib/superadmin-store';
 
 export class AppError extends Error {
   public readonly statusCode: number;
@@ -67,6 +68,12 @@ export function errorHandler(
       errObj.code === 'P1002' ||
       errObj.code === 'P1003'
     ) {
+      recordProblem({
+        severity: 'critical',
+        category: 'database',
+        title: `Database unavailable (${errObj.code || errObj.name || 'DB'})`,
+        details: errObj.message || 'PostgreSQL connection failed',
+      });
       res.status(503).json({
         success: false,
         error: {
@@ -79,6 +86,12 @@ export function errorHandler(
     }
 
     if (errObj.code === 'P2021' || errObj.code === 'P2022') {
+      recordProblem({
+        severity: 'critical',
+        category: 'database',
+        title: `Database schema not migrated (${errObj.code})`,
+        details: errObj.message || 'Missing tables or columns; run manual migration.',
+      });
       res.status(503).json({
         success: false,
         error: {
@@ -114,6 +127,13 @@ export function errorHandler(
   }
 
   console.error('[Unhandled Error]', err);
+  recordProblem({
+    severity: 'high',
+    category: 'backend',
+    gymId: (_req as { tenantGymId?: string }).tenantGymId ?? null,
+    title: 'Unhandled API Error (500)',
+    details: `${_req.method} ${_req.originalUrl}: ${err instanceof Error ? err.message : String(err)}`,
+  });
   res.status(500).json({
     success: false,
     error: {

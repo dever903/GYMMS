@@ -39,3 +39,49 @@ export function generateCloudinaryUploadSignature(params: {
     uploadUrl: `https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/image/upload`,
   };
 }
+
+/**
+ * Prevents storing raw base64 images in Postgres/JSON by uploading any `data:image/...` URI
+ * to Cloudinary under the gym's 6-digit folder and returning the HTTPS URL.
+ */
+export async function uploadBase64ToCloudinary(
+  imageInput: string,
+  folder: string
+): Promise<string> {
+  const trimmed = (imageInput || '').trim();
+  if (!trimmed || !trimmed.startsWith('data:image/')) {
+    return trimmed;
+  }
+  if (process.env.VITEST) {
+    return trimmed;
+  }
+  if (!isCloudinaryConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('CLOUDINARY_REQUIRED: Configure Cloudinary so images are never stored as base64.');
+    }
+    return trimmed;
+  }
+
+  const signed = generateCloudinaryUploadSignature({ folder });
+  const form = new URLSearchParams();
+  form.set('file', trimmed);
+  form.set('api_key', signed.apiKey);
+  form.set('timestamp', String(signed.timestamp));
+  form.set('folder', signed.folder);
+  form.set('signature', signed.signature);
+
+  const res = await fetch(signed.uploadUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Cloudinary upload failed (${res.status}): ${errText.slice(0, 180)}`);
+  }
+  const data = (await res.json()) as { secure_url?: string; url?: string };
+  if (!data.secure_url && !data.url) {
+    throw new Error('Cloudinary upload did not return a URL');
+  }
+  return data.secure_url || data.url || trimmed;
+}

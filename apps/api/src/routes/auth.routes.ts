@@ -3,13 +3,16 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env';
 import {
+  computeStaggeredDigestTime,
   findStaffByUserId,
   isDeviceTrusted,
   logActivity,
   recordStaffSession,
+  updateExtendedSettings,
   verifyGymSecurityCode,
 } from '../lib/luxury-store';
 import { prisma } from '../lib/prisma';
+import { getOrCreateGymCodeEntry } from '../lib/superadmin-store';
 import { requireAuth } from '../middleware/auth';
 import { authRateLimiter } from '../middleware/security';
 import { recordAuditLog } from '../utils/audit';
@@ -171,7 +174,12 @@ router.post(
     const otpExpiresAt = new Date(Date.now() + env.OTP_EXPIRES_MINUTES * 60 * 1000);
 
     const result = await prisma.$transaction(async (tx) => {
-      const gymCode = String(crypto.randomInt(100000, 1000000));
+      let gymCode = String(crypto.randomInt(100000, 1000000));
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const clash = await tx.gym.findFirst({ where: { gymCode }, select: { id: true } });
+        if (!clash) break;
+        gymCode = String(crypto.randomInt(100000, 1000000));
+      }
       const gym = await tx.gym.create({
         data: {
           name: body.gymName,
@@ -231,6 +239,13 @@ router.post(
       );
 
       return { gym, branch, user };
+    });
+
+    // Lock lifetime 6-digit Gym Code immediately and allot staggered daily digest time (11:30 PM + 1 min/gym)
+    getOrCreateGymCodeEntry(result.gym.id, result.gym.gymCode, result.user.id);
+    const totalGyms = await prisma.gym.count();
+    updateExtendedSettings(result.gym.id, {
+      dailyDigestTime: computeStaggeredDigestTime(Math.max(0, totalGyms - 1)),
     });
 
     const emailSent = await sendOtpEmail(result.user.email, otpCode, result.gym.name);

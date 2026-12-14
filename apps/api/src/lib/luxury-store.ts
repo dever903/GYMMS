@@ -1093,6 +1093,15 @@ export function restoreSpendFromRecycle(item: RecycleBinItem): boolean {
 // =============================================================================
 // Extended Alert Windows & Member Status Overrides
 // =============================================================================
+export function computeStaggeredDigestTime(gymIndex: number): string {
+  // Starts at 23:30 IST and increments +1 min per gym, wrapping clockwise past midnight (23:59 -> 00:00, 00:01...)
+  const startMinutes = 23 * 60 + 30;
+  const totalMinutes = (startMinutes + Math.max(0, Math.floor(gymIndex))) % (24 * 60);
+  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+  const mm = String(totalMinutes % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export function getExtendedSettings(gymId: string): ExtendedDashboardSettings {
   const existing = extendedSettingsMap.get(gymId);
   const base = getGymSettings(gymId);
@@ -1113,7 +1122,7 @@ export function getExtendedSettings(gymId: string): ExtendedDashboardSettings {
     autoWhatsappOnExpiry: base.autoWhatsappOnExpiry,
     autoWhatsappDues: base.autoWhatsappDues,
     dailyDigestEmailEnabled: true,
-    dailyDigestTime: '23:50',
+    dailyDigestTime: computeStaggeredDigestTime(extendedSettingsMap.size),
     ownerDigestEmail: null,
     gstEnabled: true,
     whatsappReminderTemplate:

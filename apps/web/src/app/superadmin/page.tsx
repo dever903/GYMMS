@@ -18,6 +18,8 @@ import {
   Download,
   RotateCcw,
   AlertTriangle,
+  CheckCircle2,
+  Copy,
   ExternalLink,
   ArrowLeft,
   Trash2,
@@ -40,6 +42,7 @@ type TabKey =
   | 'search'
   | 'features'
   | 'storage'
+  | 'problems'
   | 'backups'
   | 'mail'
   | 'audit'
@@ -52,6 +55,7 @@ const NAV: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ class
   { key: 'search', label: 'Universal Search', icon: Search },
   { key: 'features', label: 'Feature Control', icon: Sliders },
   { key: 'storage', label: 'Storage', icon: HardDrive },
+  { key: 'problems', label: 'Problems', icon: AlertTriangle },
   { key: 'backups', label: 'Backups', icon: Database },
   { key: 'mail', label: 'Mail Center', icon: Mail },
   { key: 'audit', label: 'Audit Log', icon: History },
@@ -114,6 +118,12 @@ export default function SuperAdminPage() {
   const [allModules, setAllModules] = useState<string[]>([]);
   const [sites, setSites] = useState<any[]>([]);
   const [storage, setStorage] = useState<any>(null);
+  const [storageFrom, setStorageFrom] = useState('');
+  const [storageTo, setStorageTo] = useState('');
+  const [storageGymId, setStorageGymId] = useState('');
+  const [storagePreviewImg, setStoragePreviewImg] = useState<{ url: string; title: string } | null>(null);
+  const [problems, setProblems] = useState<any[]>([]);
+  const [problemFilter, setProblemFilter] = useState<'open' | 'resolved' | 'all'>('open');
   const [backups, setBackups] = useState<any[]>([]);
   const [mailData, setMailData] = useState<any>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -230,7 +240,20 @@ export default function SuperAdminPage() {
           setAllModules(f.allModules || []);
         }
       } else if (tab === 'storage') {
-        setStorage(await saFetch('/storage'));
+        const sp = new URLSearchParams();
+        if (storageFrom) sp.set('from', storageFrom);
+        if (storageTo) sp.set('to', storageTo);
+        if (storageGymId) sp.set('gymId', storageGymId);
+        const q = sp.toString();
+        const [sRes, gRes] = await Promise.all([
+          saFetch(`/storage${q ? `?${q}` : ''}`),
+          gyms.length === 0 ? saFetch<{ gyms: any[] }>('/gyms') : Promise.resolve(null),
+        ]);
+        setStorage(sRes);
+        if (gRes?.gyms) setGyms(gRes.gyms);
+      } else if (tab === 'problems') {
+        const p = await saFetch<{ problems: any[] }>(`/problems?status=${problemFilter}`);
+        setProblems(p.problems || []);
       } else if (tab === 'backups') {
         const b = await saFetch<{ backups: any[] }>('/backups');
         setBackups(b.backups || []);
@@ -261,7 +284,7 @@ export default function SuperAdminPage() {
     } catch (err) {
       toast({ title: err instanceof Error ? err.message : 'Load failed', variant: 'error' });
     }
-  }, [token, adminUser?.mustChangePassword, tab, dateRange, selectedGymId, toast]);
+  }, [token, adminUser?.mustChangePassword, tab, dateRange, selectedGymId, storageFrom, storageTo, storageGymId, problemFilter, gyms.length, toast]);
 
   useEffect(() => {
     loadTabData();
@@ -1036,14 +1059,311 @@ export default function SuperAdminPage() {
         )}
 
         {tab === 'storage' && storage && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
-              <p className="text-xs text-[#8996AD]">Neon PostgreSQL Storage</p>
-              <p className="mt-1 text-xl font-bold text-[#CDB4DB]">{storage.neon.usedMb} MB / {storage.neon.limitGb} GB ({storage.neon.usedPct}%)</p>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
+                <p className="text-xs text-[#8996AD]">Neon PostgreSQL Storage</p>
+                <p className="mt-1 text-xl font-bold text-[#CDB4DB]">{storage.neon.usedMb} MB / {storage.neon.limitGb} GB ({storage.neon.usedPct}%)</p>
+              </div>
+              <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
+                <p className="text-xs text-[#8996AD]">Cloudinary Media Storage</p>
+                <p className="mt-1 text-xl font-bold text-[#CDB4DB]">{storage.cloudinary.usedMb} MB / {storage.cloudinary.limitGb} GB ({storage.cloudinary.usedPct}%)</p>
+              </div>
             </div>
-            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5">
-              <p className="text-xs text-[#8996AD]">Cloudinary Media Storage</p>
-              <p className="mt-1 text-xl font-bold text-[#CDB4DB]">{storage.cloudinary.usedMb} MB / {storage.cloudinary.limitGb} GB ({storage.cloudinary.usedPct}%)</p>
+
+            {/* Date Range + Gym Filter for Daily Members & Images */}
+            <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 text-xs">
+              <label className="space-y-1">
+                <span className="text-[#8996AD] block">From Date</span>
+                <input
+                  type="date"
+                  value={storageFrom}
+                  onChange={(e) => setStorageFrom(e.target.value)}
+                  className="rounded-lg border border-[#CDB4DB]/[0.12] bg-[#151F35] px-2.5 py-1.5 text-[#CDB4DB]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[#8996AD] block">To Date</span>
+                <input
+                  type="date"
+                  value={storageTo}
+                  onChange={(e) => setStorageTo(e.target.value)}
+                  className="rounded-lg border border-[#CDB4DB]/[0.12] bg-[#151F35] px-2.5 py-1.5 text-[#CDB4DB]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[#8996AD] block">Filter Gym</span>
+                <select
+                  value={storageGymId}
+                  onChange={(e) => setStorageGymId(e.target.value)}
+                  className="rounded-lg border border-[#CDB4DB]/[0.12] bg-[#151F35] px-2.5 py-1.5 text-[#CDB4DB]"
+                >
+                  <option value="">All Gyms</option>
+                  {gyms.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const today = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+                    setStorageFrom(today);
+                    setStorageTo(today);
+                  }}
+                  className="rounded-lg border border-[#3985FF]/40 bg-[#3985FF]/15 px-3 py-1.5 font-medium text-[#CDB4DB]"
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const toD = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+                    const fromD = new Date(Date.now() + 330 * 60 * 1000 - 6 * 86400000).toISOString().slice(0, 10);
+                    setStorageFrom(fromD);
+                    setStorageTo(toD);
+                  }}
+                  className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-3 py-1.5 font-medium text-[#CDB4DB]"
+                >
+                  7 Days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStorageFrom('');
+                    setStorageTo('');
+                    setStorageGymId('');
+                  }}
+                  className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-3 py-1.5 font-medium text-[#8996AD]"
+                >
+                  All
+                </button>
+              </div>
+            </div>
+
+            {/* Daily Breakdown */}
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 space-y-2">
+              <p className="text-xs font-semibold text-[#D1F568]">Daily Summary (Members Added &amp; Images Added/Deleted)</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#CDB4DB]/[0.08] text-[#8996AD]">
+                      <th className="py-2 pr-3">Date</th>
+                      <th className="py-2 pr-3">New Members</th>
+                      <th className="py-2 pr-3">Images Added</th>
+                      <th className="py-2">Images Deleted</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                    {(storage.dailySummary || []).map((row: any) => (
+                      <tr key={row.date}>
+                        <td className="py-2 pr-3 font-mono text-[#CDB4DB]">{row.date}</td>
+                        <td className="py-2 pr-3 text-[#D1F568] font-semibold">{row.newMembers}</td>
+                        <td className="py-2 pr-3 text-emerald-300 font-semibold">+{row.imagesAdded}</td>
+                        <td className="py-2 text-rose-300 font-semibold">-{row.imagesDeleted}</td>
+                      </tr>
+                    ))}
+                    {(storage.dailySummary || []).length === 0 && (
+                      <tr><td colSpan={4} className="py-4 text-center text-[#8996AD]">No activity in selected date range.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* New Members Details */}
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 space-y-2">
+              <p className="text-xs font-semibold text-[#CDB4DB]">New Members Added ({(storage.membersAdded || []).length})</p>
+              <div className="max-h-72 overflow-y-auto overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#CDB4DB]/[0.08] text-[#8996AD]">
+                      <th className="py-2 pr-3">Photo</th>
+                      <th className="py-2 pr-3">Member</th>
+                      <th className="py-2 pr-3">Phone</th>
+                      <th className="py-2 pr-3">Gym</th>
+                      <th className="py-2">Added At</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                    {(storage.membersAdded || []).map((m: any) => (
+                      <tr key={m.id}>
+                        <td className="py-2 pr-3">
+                          {m.photoUrl ? (
+                            <button type="button" onClick={() => setStoragePreviewImg({ url: m.photoUrl, title: `${m.fullName} (${m.gymName})` })}>
+                              <img src={m.photoUrl} alt={m.fullName} className="h-8 w-8 rounded-full object-cover border border-[#CDB4DB]/20" />
+                            </button>
+                          ) : (
+                            <span className="text-[#8996AD]">—</span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 font-medium text-[#CDB4DB]">{m.fullName}</td>
+                        <td className="py-2 pr-3 text-[#8996AD]">{m.phone}</td>
+                        <td className="py-2 pr-3 text-[#8996AD]">{m.gymName} {m.gymCode ? `(${m.gymCode})` : ''}</td>
+                        <td className="py-2 text-[#8996AD]">{formatDateTime(m.createdAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Images Added & Deleted */}
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 space-y-2">
+              <p className="text-xs font-semibold text-[#CDB4DB]">Images Added &amp; Deleted Log ({(storage.imageEvents || []).length})</p>
+              <div className="max-h-72 overflow-y-auto overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#CDB4DB]/[0.08] text-[#8996AD]">
+                      <th className="py-2 pr-3">Preview</th>
+                      <th className="py-2 pr-3">Action</th>
+                      <th className="py-2 pr-3">Target</th>
+                      <th className="py-2 pr-3">Gym</th>
+                      <th className="py-2">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                    {(storage.imageEvents || []).map((ev: any) => (
+                      <tr key={ev.id}>
+                        <td className="py-2 pr-3">
+                          {ev.imageUrl ? (
+                            <button type="button" onClick={() => setStoragePreviewImg({ url: ev.imageUrl, title: `${ev.label} (${ev.gymName})` })}>
+                              <img src={ev.imageUrl} alt={ev.label} className="h-9 w-12 rounded object-cover border border-[#CDB4DB]/20" />
+                            </button>
+                          ) : (
+                            <span className="text-[#8996AD]">—</span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${ev.action === 'added' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'}`}>
+                            {ev.action}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3 text-[#CDB4DB]">{ev.target} · {ev.label}</td>
+                        <td className="py-2 pr-3 text-[#8996AD]">{ev.gymName} {ev.gymCode ? `(${ev.gymCode})` : ''}</td>
+                        <td className="py-2 text-[#8996AD]">{formatDateTime(ev.createdAt)}</td>
+                      </tr>
+                    ))}
+                    {(storage.imageEvents || []).length === 0 && (
+                      <tr><td colSpan={5} className="py-4 text-center text-[#8996AD]">No image add/delete events recorded yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {storagePreviewImg && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setStoragePreviewImg(null)}>
+                <div className="max-w-lg w-full rounded-2xl border border-[#CDB4DB]/20 bg-[#151F35] p-4 space-y-2" onClick={(e) => e.stopPropagation()}>
+                  <img src={storagePreviewImg.url} alt={storagePreviewImg.title} className="max-h-[70vh] w-full rounded-xl object-contain" />
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#CDB4DB] font-medium">{storagePreviewImg.title}</span>
+                    <button type="button" onClick={() => setStoragePreviewImg(null)} className="rounded-lg border border-[#CDB4DB]/20 px-3 py-1 text-[#8996AD]">Close</button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'problems' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 text-xs">
+              <div>
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">Platform Problems &amp; Incidents</h2>
+                <p className="text-[#8996AD]">Tracks backend, database, deploy, email, storage &amp; owner issues until resolved.</p>
+              </div>
+              <div className="flex gap-1.5">
+                {(['open', 'resolved', 'all'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setProblemFilter(st)}
+                    className={`rounded-lg px-3 py-1.5 capitalize font-medium ${
+                      problemFilter === st ? 'bg-[#D1F568] text-[#0A1020]' : 'border border-[#CDB4DB]/15 bg-[#151F35] text-[#CDB4DB]'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {problems.map((p) => (
+                <div key={p.id} className="rounded-2xl border border-[#CDB4DB]/[0.1] bg-[#1B2942] p-4 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          p.severity === 'critical'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : p.severity === 'high'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-sky-500/20 text-sky-300'
+                        }`}>
+                          {p.severity}
+                        </span>
+                        <span className="rounded-full bg-[#151F35] px-2 py-0.5 text-[10px] uppercase text-[#8996AD]">{p.category}</span>
+                        <span className="font-semibold text-[#CDB4DB] text-sm">{p.title}</span>
+                        {p.occurrenceCount > 1 && (
+                          <span className="rounded-full bg-[#3985FF]/20 px-2 py-0.5 text-[10px] text-[#3985FF]">{p.occurrenceCount}x</span>
+                        )}
+                      </div>
+                      <p className="text-[#8996AD]">{p.details}</p>
+                      <p className="text-[11px] text-[#8996AD]">
+                        Scope: {p.gymName || 'Platform'} · Last seen: {formatDateTime(p.lastSeenAt)}
+                        {p.status === 'resolved' && p.resolvedAt ? ` · Resolved by ${p.resolvedBy} at ${formatDateTime(p.resolvedAt)}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(p.copyMessage || `${p.title}\n${p.details}`);
+                          toast({ title: 'Problem message copied', variant: 'success' });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2.5 py-1.5 text-[#CDB4DB] hover:border-[#3985FF]"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy Message</span>
+                      </button>
+                      {p.status === 'open' ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await saFetch(`/problems/${p.id}/resolve`, { method: 'POST' });
+                            toast({ title: 'Marked as resolved', variant: 'success' });
+                            loadTabData();
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-1.5 font-semibold text-emerald-300"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Resolve</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await saFetch(`/problems/${p.id}/reopen`, { method: 'POST' });
+                            toast({ title: 'Reopened problem', variant: 'info' });
+                            loadTabData();
+                          }}
+                          className="rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1.5 text-amber-300"
+                        >
+                          Reopen
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {problems.length === 0 && (
+                <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-8 text-center text-xs text-[#8996AD]">
+                  No {problemFilter === 'all' ? '' : problemFilter} problems recorded.
+                </div>
+              )}
             </div>
           </div>
         )}

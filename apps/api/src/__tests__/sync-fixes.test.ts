@@ -182,7 +182,7 @@ describe('Sync Fixes (#61): Running/Expired/Payments, Total Collection, Edit Dat
     expect(ist2350.minute).toBe(50);
 
     const ext = getExtendedSettings('dev_gym_ironpulse');
-    expect(ext.dailyDigestTime).toBe('23:50');
+    expect(ext.dailyDigestTime).toBe('23:30');
   });
 
   it('keeps partial-payment member in Expired until remaining due is paid via POST /api/billing/invoices/:id/payments', async () => {

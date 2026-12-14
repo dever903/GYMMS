@@ -22,11 +22,15 @@ import {
   getGymFeatureFlags,
   getOrCreateGymCodeEntry,
   getPlatformSettings,
+  listImageEvents,
   listMailLogs,
+  listProblems,
   listSuperAdminAuditLogs,
   purgeExpiredMailLogs,
   purgeGymFromSuperadminStore,
   recordSuperAdminAudit,
+  reopenProblem,
+  resolveProblem,
   revealGymCodeForSuperAdmin,
   updateGymFeatureFlags,
   updatePlatformSettings,
@@ -778,12 +782,17 @@ router.put(
 // =============================================================================
 router.get(
   '/storage',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const from = typeof req.query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to) ? req.query.to : undefined;
+    const gymFilterId = typeof req.query.gymId === 'string' && req.query.gymId ? req.query.gymId : undefined;
+
     const [gyms, members, payments] = await Promise.all([
       prisma.gym.findMany(),
       prisma.member.findMany(),
       prisma.payment.findMany(),
     ]);
+    const gymMap = new Map(gyms.map((g) => [g.id, g]));
     const settings = getPlatformSettings();
     const perGym = gyms.map((g) => {
       const mCount = members.filter((m) => m.gymId === g.id).length;
@@ -792,6 +801,7 @@ router.get(
       return {
         gymId: g.id,
         gymName: g.name,
+        gymCode: g.gymCode ?? null,
         membersCount: mCount,
         paymentsCount: pCount,
         photosCount,
@@ -801,6 +811,53 @@ router.get(
     });
     const totalDbMb = perGym.reduce((s, g) => s + g.estimatedDbMb, 0);
     const totalMediaMb = perGym.reduce((s, g) => s + g.estimatedMediaMb, 0);
+
+    const fromMs = from ? new Date(`${from}T00:00:00.000+05:30`).getTime() : null;
+    const toMs = to ? new Date(`${to}T23:59:59.999+05:30`).getTime() : null;
+    const membersAdded = members
+      .filter((m) => {
+        if (gymFilterId && m.gymId !== gymFilterId) return false;
+        const ms = new Date(m.createdAt || m.joinedAt).getTime();
+        if (fromMs !== null && ms < fromMs) return false;
+        if (toMs !== null && ms > toMs) return false;
+        return true;
+      })
+      .sort((a, b) => new Date(b.createdAt || b.joinedAt).getTime() - new Date(a.createdAt || a.joinedAt).getTime())
+      .map((m) => {
+        const g = gymMap.get(m.gymId);
+        return {
+          id: m.id,
+          fullName: m.fullName,
+          phone: m.phone,
+          photoUrl: m.photoUrl ?? null,
+          gymId: m.gymId,
+          gymName: g?.name || 'Gym',
+          gymCode: g?.gymCode ?? null,
+          createdAt: new Date(m.createdAt || m.joinedAt).toISOString(),
+        };
+      });
+
+    const imageEvents = listImageEvents({ gymId: gymFilterId, from, to });
+
+    const dailyMap = new Map<string, { date: string; newMembers: number; imagesAdded: number; imagesDeleted: number }>();
+    const toIstDateKey = (iso: string) => {
+      const d = new Date(new Date(iso).getTime() + 330 * 60 * 1000);
+      return d.toISOString().slice(0, 10);
+    };
+    for (const m of membersAdded) {
+      const key = toIstDateKey(m.createdAt);
+      const cur = dailyMap.get(key) || { date: key, newMembers: 0, imagesAdded: 0, imagesDeleted: 0 };
+      cur.newMembers += 1;
+      dailyMap.set(key, cur);
+    }
+    for (const ev of imageEvents) {
+      const key = toIstDateKey(ev.createdAt);
+      const cur = dailyMap.get(key) || { date: key, newMembers: 0, imagesAdded: 0, imagesDeleted: 0 };
+      if (ev.action === 'added') cur.imagesAdded += 1;
+      else cur.imagesDeleted += 1;
+      dailyMap.set(key, cur);
+    }
+    const dailySummary = Array.from(dailyMap.values()).sort((a, b) => b.date.localeCompare(a.date));
 
     res.json({
       success: true,
@@ -816,6 +873,9 @@ router.get(
           usedPct: Math.min(100, Number(((totalMediaMb / (settings.cloudinaryPlanLimitGb * 1024)) * 100).toFixed(1))),
         },
         perGym,
+        dailySummary,
+        membersAdded: membersAdded.slice(0, 300),
+        imageEvents: imageEvents.slice(0, 300),
         syncedAt: new Date().toISOString(),
       },
     });
@@ -1022,6 +1082,41 @@ router.put(
       ip: req.ip ?? '127.0.0.1',
     });
     res.json({ success: true, data: { settings: updated } });
+  })
+);
+
+router.get(
+  '/problems',
+  asyncHandler(async (req, res) => {
+    const status = req.query.status === 'open' || req.query.status === 'resolved' ? req.query.status : 'all';
+    res.json({ success: true, data: { problems: listProblems(status) } });
+  })
+);
+
+router.post(
+  '/problems/:id/resolve',
+  asyncHandler(async (req, res) => {
+    const item = resolveProblem(String(req.params.id), req.superAdmin!.email);
+    if (!item) throw new AppError(404, 'PROBLEM_NOT_FOUND', 'Problem record not found');
+    recordSuperAdminAudit({
+      actorId: req.superAdmin!.sub,
+      actorEmail: req.superAdmin!.email,
+      action: 'PLATFORM_PROBLEM_RESOLVED',
+      targetGymId: item.gymId,
+      before: { status: 'open' },
+      after: { status: 'resolved', id: item.id },
+      ip: req.ip ?? '127.0.0.1',
+    });
+    res.json({ success: true, data: { problem: item } });
+  })
+);
+
+router.post(
+  '/problems/:id/reopen',
+  asyncHandler(async (req, res) => {
+    const item = reopenProblem(String(req.params.id));
+    if (!item) throw new AppError(404, 'PROBLEM_NOT_FOUND', 'Problem record not found');
+    res.json({ success: true, data: { problem: item } });
   })
 );
 
