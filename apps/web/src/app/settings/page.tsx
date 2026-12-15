@@ -743,7 +743,7 @@ export default function SettingsPage() {
                             expiredMembersCount: number;
                             newMembersCount: number;
                           };
-                        }>('/settings/daily-report/send', {
+                        }>('/dashboard/daily-report/send', {
                           method: 'POST',
                           body: JSON.stringify({
                             recipientEmail: form.ownerDigestEmail.trim() || undefined,
