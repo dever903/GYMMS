@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { env } from '../config/env';
-import { recordMailLog } from '../lib/superadmin-store';
+import { recordMailLog, recordProblem } from '../lib/superadmin-store';
 
 export function generateOtpCode(): string {
   const num = crypto.randomInt(100000, 1000000);
@@ -82,6 +82,12 @@ export async function sendTransactionalEmail(options: TransactionalEmailOptions)
           providerMessageId: null,
           errorReason: errText.slice(0, 200),
           triggerSource: 'brevo',
+        });
+        recordProblem({
+          severity: 'high',
+          category: 'email',
+          title: `Brevo email/OTP failed (${res.status})`,
+          details: `Recipient: ${options.to} | Sender: ${pureFrom} | Error: ${errText.slice(0, 220)}`,
         });
         return false;
       }

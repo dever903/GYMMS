@@ -2,11 +2,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { blindIndexGymCode, decryptGymCode, encryptGymCode } from './gym-code-crypto';
+import { prisma } from './prisma';
 
 const SUPERADMIN_STATE_FILE = path.resolve(process.cwd(), '.dev-superadmin-state.json');
 
 function isPersistEnabled(): boolean {
   return !process.env.VITEST && process.env.DEV_IN_MEMORY_DB === 'true';
+}
+
+function isDbMode(): boolean {
+  return !process.env.VITEST && process.env.DEV_IN_MEMORY_DB !== 'true';
 }
 
 export interface SuperAdminRecord {
@@ -216,6 +221,75 @@ function hydrate(): void {
 
 hydrate();
 
+export async function hydrateSuperadminFromDb(): Promise<void> {
+  if (!isDbMode()) return;
+  try {
+    const [admins, codes, flags, audits] = await Promise.all([
+      prisma.superAdmin.findMany(),
+      prisma.gymCodeRecord.findMany(),
+      prisma.gymFeatureFlag.findMany(),
+      prisma.superAdminAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 500 }),
+    ]);
+    if (admins.length > 0) {
+      state.superAdmins = admins.map((a) => ({
+        id: a.id,
+        email: a.email,
+        passwordHash: a.passwordHash,
+        mustChangePassword: a.mustChangePassword,
+        totpEnabled: a.totpEnabled,
+        totpSecret: a.totpSecret,
+        recoveryCodeHashes: [],
+        failedAttempts: a.failedAttempts,
+        lockedUntil: a.lockedUntil ? a.lockedUntil.toISOString() : null,
+        ipAllowlist: [],
+        lastLoginAt: a.lastLoginAt ? a.lastLoginAt.toISOString() : null,
+        createdAt: a.createdAt.toISOString(),
+      }));
+    }
+    if (codes.length > 0) {
+      state.gymCodes = codes.map((c) => ({
+        gymId: c.gymId,
+        encryptedCode: c.encryptedCode,
+        codeHmac: c.codeHmac,
+        generatedByUserId: 'system',
+        generatedAt: c.generatedAt.toISOString(),
+        revealedCount: 0,
+        lastRevealedAt: null,
+      }));
+    }
+    if (flags.length > 0) {
+      state.featureFlags = flags.map((f) => ({
+        gymId: f.gymId,
+        planTemplate: (f.planTemplate as GymFeatureFlagRecord['planTemplate']) || 'Premium',
+        modules: (f.modulesJson as Record<string, boolean>) || {},
+        limits: (f.limitsJson as GymFeatureFlagRecord['limits']) || {
+          maxMembers: 5000,
+          maxStaff: 50,
+          maxTrainers: 50,
+          storageQuotaMb: 2048,
+        },
+        expiresAt: f.expiresAt ? f.expiresAt.toISOString() : null,
+        updatedAt: f.updatedAt.toISOString(),
+      }));
+    }
+    if (audits.length > 0) {
+      state.auditLogs = audits.map((l) => ({
+        id: l.id,
+        actorId: l.actorId,
+        actorEmail: l.actorEmail,
+        action: l.action,
+        targetGymId: l.targetGymId,
+        before: (l.beforeJson as Record<string, unknown> | null) ?? null,
+        after: (l.afterJson as Record<string, unknown> | null) ?? null,
+        ip: l.ip,
+        createdAt: l.createdAt.toISOString(),
+      }));
+    }
+  } catch (err) {
+    console.warn('[SuperAdminStore] DB hydration skipped/failed:', err instanceof Error ? err.message : err);
+  }
+}
+
 export function findSuperAdminByEmail(email: string): SuperAdminRecord | undefined {
   if (state.superAdmins.length === 0) hydrate();
   return state.superAdmins.find((a) => a.email.toLowerCase() === email.toLowerCase());
@@ -252,6 +326,48 @@ export function createSuperAdminRecord(input: {
   };
   state.superAdmins.push(rec);
   persist();
+  if (isDbMode()) {
+    void prisma.superAdmin
+      .create({
+        data: {
+          id: rec.id,
+          email: rec.email,
+          passwordHash: rec.passwordHash,
+          mustChangePassword: rec.mustChangePassword,
+          totpEnabled: rec.totpEnabled,
+          totpSecret: rec.totpSecret,
+          failedAttempts: rec.failedAttempts,
+        },
+      })
+      .catch(() => {});
+  }
+  return rec;
+}
+
+export async function createSuperAdminRecordDb(input: {
+  email: string;
+  passwordHash: string;
+  mustChangePassword?: boolean;
+}): Promise<SuperAdminRecord> {
+  const rec = createSuperAdminRecord(input);
+  if (isDbMode()) {
+    await prisma.superAdmin.upsert({
+      where: { email: rec.email },
+      update: {
+        passwordHash: rec.passwordHash,
+        mustChangePassword: rec.mustChangePassword,
+      },
+      create: {
+        id: rec.id,
+        email: rec.email,
+        passwordHash: rec.passwordHash,
+        mustChangePassword: rec.mustChangePassword,
+        totpEnabled: rec.totpEnabled,
+        totpSecret: rec.totpSecret,
+        failedAttempts: rec.failedAttempts,
+      },
+    });
+  }
   return rec;
 }
 
@@ -260,6 +376,23 @@ export function updateSuperAdminRecord(id: string, patch: Partial<SuperAdminReco
   if (idx === -1) return null;
   state.superAdmins[idx] = { ...state.superAdmins[idx], ...patch };
   persist();
+  if (isDbMode()) {
+    const cur = state.superAdmins[idx];
+    void prisma.superAdmin
+      .update({
+        where: { id: cur.id },
+        data: {
+          passwordHash: cur.passwordHash,
+          mustChangePassword: cur.mustChangePassword,
+          totpEnabled: cur.totpEnabled,
+          totpSecret: cur.totpSecret,
+          failedAttempts: cur.failedAttempts,
+          lockedUntil: cur.lockedUntil ? new Date(cur.lockedUntil) : null,
+          lastLoginAt: cur.lastLoginAt ? new Date(cur.lastLoginAt) : null,
+        },
+      })
+      .catch(() => {});
+  }
   return state.superAdmins[idx];
 }
 
@@ -272,6 +405,22 @@ export function recordSuperAdminAudit(input: Omit<SuperAdminAuditEntry, 'id' | '
   state.auditLogs.unshift(entry);
   if (state.auditLogs.length > 2000) state.auditLogs.length = 2000;
   persist();
+  if (isDbMode()) {
+    void prisma.superAdminAuditLog
+      .create({
+        data: {
+          id: entry.id,
+          actorId: entry.actorId,
+          actorEmail: entry.actorEmail,
+          action: entry.action,
+          targetGymId: entry.targetGymId,
+          beforeJson: (entry.before ?? undefined) as object | undefined,
+          afterJson: (entry.after ?? undefined) as object | undefined,
+          ip: entry.ip,
+        },
+      })
+      .catch(() => {});
+  }
   return entry;
 }
 

@@ -2,6 +2,7 @@ import app from './app';
 import { env } from './config/env';
 import { startDailyBackupScheduler } from './lib/backup-service';
 import { prisma } from './lib/prisma';
+import { hydrateSuperadminFromDb } from './lib/superadmin-store';
 
 async function verifyStartupSafety(): Promise<void> {
   if (process.env.DEV_IN_MEMORY_DB === 'true') {
@@ -12,6 +13,7 @@ async function verifyStartupSafety(): Promise<void> {
   try {
     await prisma.$queryRaw`SELECT 1`;
     await prisma.gym.count();
+    await hydrateSuperadminFromDb();
   } catch (err) {
     console.error(
       '[GYM OS Startup Safety] Database is unreachable or not migrated. Run "npm run migrate" manually and ensure PostgreSQL is running.',

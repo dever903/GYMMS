@@ -1,8 +1,9 @@
 import 'dotenv/config';
-import { countSuperAdmins, createSuperAdminRecord } from '../lib/superadmin-store';
+import { countSuperAdmins, createSuperAdminRecordDb, hydrateSuperadminFromDb } from '../lib/superadmin-store';
 import { hashPassword } from '../utils/password';
 
 async function main() {
+  await hydrateSuperadminFromDb();
   const email = process.env.SUPERADMIN_EMAIL?.trim();
   const password = process.env.SUPERADMIN_PASSWORD;
 
@@ -17,7 +18,7 @@ async function main() {
   }
 
   const passwordHash = await hashPassword(password);
-  const created = createSuperAdminRecord({
+  const created = await createSuperAdminRecordDb({
     email,
     passwordHash,
     mustChangePassword: true,
