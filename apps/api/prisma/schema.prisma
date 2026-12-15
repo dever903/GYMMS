@@ -600,3 +600,11 @@ model WebsiteArchive {
   @@index([gymCode])
   @@map("website_archives")
 }
+
+model SystemSettingsStore {
+  key       String   @id
+  valueJson Json     @map("value_json")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings_store")
+}

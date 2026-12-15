@@ -1047,6 +1047,16 @@ router.get(
       where: { id: gymId },
       select: { name: true, phone: true, email: true, address: true, gstNumber: true, logoUrl: true, brandTitle: true, gymCode: true },
     });
+    if (!process.env.VITEST && process.env.DEV_IN_MEMORY_DB !== 'true') {
+      try {
+        const stored = await prisma.systemSettingsStore.findUnique({ where: { key: `gym:${gymId}` } });
+        const val = stored?.valueJson as { settings?: Record<string, unknown>; extendedSettings?: Record<string, unknown> } | null;
+        if (val?.settings) updateGymSettings(gymId, val.settings as any);
+        if (val?.extendedSettings) updateExtendedSettings(gymId, val.extendedSettings as any);
+      } catch {
+        // ignore
+      }
+    }
     const ext = getExtendedSettings(gymId) as ReturnType<typeof getExtendedSettings> & {
       brandTitle?: string;
       logoUrl?: string | null;
@@ -1099,13 +1109,32 @@ router.put(
       });
     }
     const { gymProfile, ...extPatch } = body;
+    const settings = updateGymSettings(gymId, {
+      ...(extPatch as any),
+      ownerDigestEmail: extPatch.ownerDigestEmail === '' ? null : extPatch.ownerDigestEmail,
+    });
     const extendedSettings = updateExtendedSettings(gymId, {
       ...extPatch,
       ...(gymProfile?.brandTitle !== undefined ? { brandTitle: gymProfile.brandTitle } : {}),
       ...(resolvedLogoUrl !== undefined ? { logoUrl: resolvedLogoUrl } : {}),
       ownerDigestEmail: extPatch.ownerDigestEmail === '' ? null : extPatch.ownerDigestEmail,
     } as any) as ReturnType<typeof getExtendedSettings> & { brandTitle?: string; logoUrl?: string | null };
-    const settings = getGymSettings(gymId);
+    if (!process.env.VITEST && process.env.DEV_IN_MEMORY_DB !== 'true') {
+      try {
+        await prisma.systemSettingsStore.upsert({
+          where: { key: `gym:${gymId}` },
+          create: {
+            key: `gym:${gymId}`,
+            valueJson: { settings, extendedSettings } as any,
+          },
+          update: {
+            valueJson: { settings, extendedSettings } as any,
+          },
+        });
+      } catch (err) {
+        console.warn('[DashboardSettings] Failed to persist gym settings to DB:', err instanceof Error ? err.message : err);
+      }
+    }
     const gym = await prisma.gym.findUnique({
       where: { id: gymId },
       select: { name: true, phone: true, email: true, address: true, gstNumber: true, logoUrl: true, brandTitle: true, gymCode: true },

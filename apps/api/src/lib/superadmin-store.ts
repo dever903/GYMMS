@@ -224,12 +224,19 @@ hydrate();
 export async function hydrateSuperadminFromDb(): Promise<void> {
   if (!isDbMode()) return;
   try {
-    const [admins, codes, flags, audits] = await Promise.all([
+    const [admins, codes, flags, audits, platformRow] = await Promise.all([
       prisma.superAdmin.findMany(),
       prisma.gymCodeRecord.findMany(),
       prisma.gymFeatureFlag.findMany(),
       prisma.superAdminAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 500 }),
+      prisma.systemSettingsStore.findUnique({ where: { key: 'platform' } }),
     ]);
+    if (platformRow?.valueJson && typeof platformRow.valueJson === 'object') {
+      state.platformSettings = {
+        ...state.platformSettings,
+        ...(platformRow.valueJson as Partial<PlatformSettings>),
+      };
+    }
     if (admins.length > 0) {
       state.superAdmins = admins.map((a) => ({
         id: a.id,
@@ -614,6 +621,17 @@ export function getPlatformSettings(): PlatformSettings {
 export function updatePlatformSettings(patch: Partial<PlatformSettings>): PlatformSettings {
   state.platformSettings = { ...state.platformSettings, ...patch };
   persist();
+  if (isDbMode()) {
+    void prisma.systemSettingsStore
+      .upsert({
+        where: { key: 'platform' },
+        create: { key: 'platform', valueJson: state.platformSettings as any },
+        update: { valueJson: state.platformSettings as any },
+      })
+      .catch((err) => {
+        console.warn('[SuperAdminStore] Failed to persist platform settings:', err instanceof Error ? err.message : err);
+      });
+  }
   return state.platformSettings;
 }
 
