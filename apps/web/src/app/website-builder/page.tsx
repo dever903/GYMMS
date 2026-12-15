@@ -303,6 +303,9 @@ export default function WebsiteBuilderPage() {
       setGymName(res.gymName);
       setAssignedGymCode(res.gymCode ?? null);
       setWebsiteFeatures(res.websiteFeatures || {});
+      if (res.websiteFeatures?.wbTemplates === false) {
+        setStep((prev) => (prev === 'template' ? 'theme' : prev));
+      }
       if (res.gymCode && !publishGymCode) {
         setPublishGymCode('');
       }
@@ -699,7 +702,7 @@ export default function WebsiteBuilderPage() {
           </div>
 
           <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-4">
-            {step === 'template' && (
+            {step === 'template' && isWbEnabled('wbTemplates') && (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-[#CDB4DB]">Choose a layout template</h2>

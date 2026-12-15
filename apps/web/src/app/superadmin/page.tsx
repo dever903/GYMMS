@@ -142,6 +142,22 @@ export default function SuperAdminPage() {
   const [lockGyms, setLockGyms] = useState<any[]>([]);
   const [websiteArchives, setWebsiteArchives] = useState<any[]>([]);
   const [lockDrafts, setLockDrafts] = useState<Record<string, any>>({});
+  const [selectedLockGymIds, setSelectedLockGymIds] = useState<string[]>([]);
+  const [selectedMaintGymIds, setSelectedMaintGymIds] = useState<string[]>([]);
+  const [bulkMaintForm, setBulkMaintForm] = useState({
+    maintenanceEnabled: true,
+    maintenanceFrom: '',
+    maintenanceUntil: '',
+    maintenanceMessage: '',
+  });
+  const [bulkPlanForm, setBulkPlanForm] = useState({
+    planCategory: 'Monthly',
+    planName: 'Monthly',
+    planStartsAt: new Date().toISOString().slice(0, 10),
+    planEndsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    unlockFrom: '',
+    unlockUntil: '',
+  });
   const [backups, setBackups] = useState<any[]>([]);
   const [mailData, setMailData] = useState<any>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -1509,12 +1525,156 @@ export default function SuperAdminPage() {
           <div className="space-y-6">
             {/* Section 1: Gym Locks, 10-Day Free Trial & Plan Categories (Monthly / Quarterly / Annual / Custom) */}
             <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-4">
-              <div>
-                <h2 className="text-sm font-semibold text-[#CDB4DB]">Gym Locks, 10-Day Free Trial &amp; Plans</h2>
-                <p className="text-xs text-[#8996AD]">
-                  Every new gym starts with a 10-day Free Trial, then locks automatically (showing admin contact 6398743132). Create/assign Monthly, Quarterly, Annual, or Custom plans and lock/unlock dates.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#CDB4DB]">Gym Locks, 10-Day Free Trial &amp; Plans</h2>
+                  <p className="text-xs text-[#8996AD]">
+                    Every new gym starts with a 10-day Free Trial, then locks automatically (showing admin contact 6398743132). Select 1, multiple, or All gyms to apply plans or lock/unlock.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-3 py-1.5 text-xs text-[#CDB4DB] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lockGyms.length > 0 && selectedLockGymIds.length === lockGyms.length}
+                    onChange={(e) =>
+                      setSelectedLockGymIds(e.target.checked ? lockGyms.map((x) => x.gymId) : [])
+                    }
+                  />
+                  <span>Select All ({selectedLockGymIds.length}/{lockGyms.length})</span>
+                </label>
               </div>
+
+              {selectedLockGymIds.length > 0 && (
+                <div className="rounded-xl border border-[#D1F568]/30 bg-[#0A1020]/80 p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[#D1F568]">
+                      Bulk Apply to {selectedLockGymIds.length} Selected Gym(s)
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await Promise.all(
+                            selectedLockGymIds.map((gid) =>
+                              saFetch(`/locks/${gid}`, {
+                                method: 'PUT',
+                                body: JSON.stringify({ isManuallyLocked: true, accessStatus: 'LOCKED' }),
+                              })
+                            )
+                          );
+                          const lRes = await saFetch<{ gyms: any[] }>('/locks');
+                          setLockGyms(lRes.gyms || []);
+                          toast({ title: `Locked ${selectedLockGymIds.length} gym(s)`, variant: 'success' });
+                        }}
+                        className="rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white"
+                      >
+                        Lock Selected
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await Promise.all(
+                            selectedLockGymIds.map((gid) =>
+                              saFetch(`/locks/${gid}`, {
+                                method: 'PUT',
+                                body: JSON.stringify({ isManuallyLocked: false }),
+                              })
+                            )
+                          );
+                          const lRes = await saFetch<{ gyms: any[] }>('/locks');
+                          setLockGyms(lRes.gyms || []);
+                          toast({ title: `Unlocked ${selectedLockGymIds.length} gym(s)`, variant: 'success' });
+                        }}
+                        className="rounded-lg bg-[#D1F568] px-2.5 py-1 font-semibold text-[#0A1020]"
+                      >
+                        Unlock Selected
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
+                    <select
+                      value={bulkPlanForm.planCategory}
+                      onChange={(e) => {
+                        const cat = e.target.value;
+                        const now = new Date();
+                        const daysMap: Record<string, number> = {
+                          '10-Day Free Trial': 10,
+                          Monthly: 30,
+                          Quarterly: 90,
+                          'Half-Yearly': 180,
+                          Annual: 365,
+                        };
+                        if (daysMap[cat]) {
+                          const end = new Date(now.getTime() + daysMap[cat] * 24 * 60 * 60 * 1000);
+                          setBulkPlanForm((p) => ({
+                            ...p,
+                            planCategory: cat,
+                            planName: cat,
+                            planStartsAt: now.toISOString().slice(0, 10),
+                            planEndsAt: end.toISOString().slice(0, 10),
+                          }));
+                        } else {
+                          setBulkPlanForm((p) => ({ ...p, planCategory: 'Custom' }));
+                        }
+                      }}
+                      className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2 py-1 text-[#CDB4DB]"
+                    >
+                      <option value="10-Day Free Trial">10-Day Free Trial</option>
+                      <option value="Monthly">Monthly (30d)</option>
+                      <option value="Quarterly">Quarterly (90d)</option>
+                      <option value="Half-Yearly">Half-Yearly (180d)</option>
+                      <option value="Annual">Annual (365d)</option>
+                      <option value="Custom">Custom</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Plan Name"
+                      value={bulkPlanForm.planName}
+                      onChange={(e) => setBulkPlanForm((p) => ({ ...p, planName: e.target.value }))}
+                      className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2 py-1 text-[#CDB4DB]"
+                    />
+                    <input
+                      type="date"
+                      value={bulkPlanForm.planStartsAt}
+                      onChange={(e) => setBulkPlanForm((p) => ({ ...p, planStartsAt: e.target.value }))}
+                      className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2 py-1 text-[#CDB4DB]"
+                    />
+                    <input
+                      type="date"
+                      value={bulkPlanForm.planEndsAt}
+                      onChange={(e) => setBulkPlanForm((p) => ({ ...p, planEndsAt: e.target.value }))}
+                      className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2 py-1 text-[#CDB4DB]"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const isTrial = bulkPlanForm.planCategory === '10-Day Free Trial';
+                        await Promise.all(
+                          selectedLockGymIds.map((gid) =>
+                            saFetch(`/locks/${gid}`, {
+                              method: 'PUT',
+                              body: JSON.stringify({
+                                accessStatus: isTrial ? 'TRIAL' : 'ACTIVE_PLAN',
+                                isManuallyLocked: false,
+                                planName: bulkPlanForm.planName || null,
+                                planStartsAt: bulkPlanForm.planStartsAt ? new Date(bulkPlanForm.planStartsAt).toISOString() : null,
+                                planEndsAt: bulkPlanForm.planEndsAt ? new Date(`${bulkPlanForm.planEndsAt}T23:59:59Z`).toISOString() : null,
+                                ...(isTrial && bulkPlanForm.planEndsAt ? { trialEndsAt: new Date(`${bulkPlanForm.planEndsAt}T23:59:59Z`).toISOString() } : {}),
+                              }),
+                            })
+                          )
+                        );
+                        const lRes = await saFetch<{ gyms: any[] }>('/locks');
+                        setLockGyms(lRes.gyms || []);
+                        toast({ title: `Applied plan to ${selectedLockGymIds.length} gym(s)`, variant: 'success' });
+                      }}
+                      className="sm:col-span-2 rounded-lg bg-[#D1F568] px-3 py-1 font-semibold text-[#0A1020]"
+                    >
+                      Apply Plan to Selected
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="space-y-3">
                 {lockGyms.map((g) => {
                   const rec = g.access?.record || {};
@@ -1565,16 +1725,28 @@ export default function SuperAdminPage() {
                   return (
                     <div key={g.gymId} className="rounded-xl border border-[#CDB4DB]/[0.1] bg-[#151F35] p-4 space-y-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-semibold text-[#CDB4DB]">
-                            {g.gymName} {g.gymCode ? <span className="text-[11px] text-[#8996AD]">({g.gymCode})</span> : null}
-                          </p>
-                          <p className="text-[#8996AD]">
-                            Status:{' '}
-                            <span className={g.access?.locked ? 'text-rose-300 font-semibold' : 'text-[#D1F568] font-semibold'}>
-                              {g.access?.status} {g.access?.locked ? '(LOCKED)' : `(${g.access?.daysRemaining}d left)`}
-                            </span>
-                          </p>
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={selectedLockGymIds.includes(g.gymId)}
+                            onChange={(e) =>
+                              setSelectedLockGymIds((prev) =>
+                                e.target.checked ? [...prev, g.gymId] : prev.filter((id) => id !== g.gymId)
+                              )
+                            }
+                            className="mt-1"
+                          />
+                          <div>
+                            <p className="text-sm font-semibold text-[#CDB4DB]">
+                              {g.gymName} {g.gymCode ? <span className="text-[11px] text-[#8996AD]">({g.gymCode})</span> : null}
+                            </p>
+                            <p className="text-[#8996AD]">
+                              Status:{' '}
+                              <span className={g.access?.locked ? 'text-rose-300 font-semibold' : 'text-[#D1F568] font-semibold'}>
+                                {g.access?.status} {g.access?.locked ? '(LOCKED)' : `(${g.access?.daysRemaining}d left)`}
+                              </span>
+                            </p>
+                          </div>
                         </div>
                         <button
                           type="button"
@@ -1703,12 +1875,102 @@ export default function SuperAdminPage() {
 
             {/* Section 2: Separate Website Maintenance Mode (Coming Soon) */}
             <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-4">
-              <div>
-                <h2 className="text-sm font-semibold text-[#CDB4DB]">Website Maintenance Mode (Separate Control)</h2>
-                <p className="text-xs text-[#8996AD]">
-                  Temporarily show a &quot;Coming Soon / Under Maintenance&quot; screen on a gym&apos;s public website without affecting their dashboard trial or plan.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#CDB4DB]">Website Maintenance Mode (Separate Control)</h2>
+                  <p className="text-xs text-[#8996AD]">
+                    Select 1, multiple, or All websites to show a &quot;Coming Soon / Under Maintenance&quot; screen without affecting dashboard trial or plan.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-3 py-1.5 text-xs text-[#CDB4DB] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lockGyms.length > 0 && selectedMaintGymIds.length === lockGyms.length}
+                    onChange={(e) =>
+                      setSelectedMaintGymIds(e.target.checked ? lockGyms.map((x) => x.gymId) : [])
+                    }
+                  />
+                  <span>Select All ({selectedMaintGymIds.length}/{lockGyms.length})</span>
+                </label>
               </div>
+
+              {selectedMaintGymIds.length > 0 && (
+                <div className="rounded-xl border border-[#3985FF]/40 bg-[#0A1020]/80 p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[#3985FF]">
+                      Bulk Website Maintenance for {selectedMaintGymIds.length} Selected Site(s)
+                    </span>
+                    <label className="flex items-center gap-2 text-[#CDB4DB]">
+                      <input
+                        type="checkbox"
+                        checked={bulkMaintForm.maintenanceEnabled}
+                        onChange={(e) =>
+                          setBulkMaintForm((p) => ({ ...p, maintenanceEnabled: e.target.checked }))
+                        }
+                      />
+                      <span>Maintenance ON</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                    <input
+                      type="datetime-local"
+                      value={bulkMaintForm.maintenanceFrom}
+                      onChange={(e) =>
+                        setBulkMaintForm((p) => ({ ...p, maintenanceFrom: e.target.value }))
+                      }
+                      className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2 py-1 text-[#CDB4DB]"
+                    />
+                    <input
+                      type="datetime-local"
+                      value={bulkMaintForm.maintenanceUntil}
+                      onChange={(e) =>
+                        setBulkMaintForm((p) => ({ ...p, maintenanceUntil: e.target.value }))
+                      }
+                      className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2 py-1 text-[#CDB4DB]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Maintenance / Coming Soon message"
+                      value={bulkMaintForm.maintenanceMessage}
+                      onChange={(e) =>
+                        setBulkMaintForm((p) => ({ ...p, maintenanceMessage: e.target.value }))
+                      }
+                      className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2 py-1 text-[#CDB4DB]"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await Promise.all(
+                          selectedMaintGymIds.map((gid) =>
+                            saFetch(`/locks/${gid}`, {
+                              method: 'PUT',
+                              body: JSON.stringify({
+                                maintenanceEnabled: bulkMaintForm.maintenanceEnabled,
+                                maintenanceFrom: bulkMaintForm.maintenanceFrom
+                                  ? new Date(bulkMaintForm.maintenanceFrom).toISOString()
+                                  : null,
+                                maintenanceUntil: bulkMaintForm.maintenanceUntil
+                                  ? new Date(bulkMaintForm.maintenanceUntil).toISOString()
+                                  : null,
+                                maintenanceMessage: bulkMaintForm.maintenanceMessage || null,
+                              }),
+                            })
+                          )
+                        );
+                        const lRes = await saFetch<{ gyms: any[] }>('/locks');
+                        setLockGyms(lRes.gyms || []);
+                        toast({
+                          title: `Updated maintenance for ${selectedMaintGymIds.length} website(s)`,
+                          variant: 'success',
+                        });
+                      }}
+                      className="rounded-lg bg-[#3985FF] px-3 py-1 font-semibold text-white"
+                    >
+                      Apply Maintenance to Selected
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="space-y-3">
                 {lockGyms.map((g) => {
                   const rec = g.access?.record || {};
@@ -1730,7 +1992,18 @@ export default function SuperAdminPage() {
                   return (
                     <div key={`maint-${g.gymId}`} className="rounded-xl border border-[#CDB4DB]/[0.1] bg-[#151F35] p-4 space-y-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-[#CDB4DB]">{g.gymName}</p>
+                        <label className="flex items-center gap-2 text-sm font-semibold text-[#CDB4DB] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={selectedMaintGymIds.includes(g.gymId)}
+                            onChange={(e) =>
+                              setSelectedMaintGymIds((prev) =>
+                                e.target.checked ? [...prev, g.gymId] : prev.filter((id) => id !== g.gymId)
+                              )
+                            }
+                          />
+                          <span>{g.gymName}</span>
+                        </label>
                         <label className="flex items-center gap-2 text-[#CDB4DB] font-medium">
                           <input
                             type="checkbox"
