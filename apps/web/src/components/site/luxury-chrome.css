@@ -752,33 +752,6 @@
 .hc-hero-phone {
   font-size: clamp(0.48rem, 0.9cqw, 0.85rem);
 }
-  .hc-hero-zone .hc-hero-line1,
-  .hc-hero-zone .hc-hero-line2 {
-    color: var(--site-text) !important;
-  }
-  .hc-hero-zone .hc-hero-line2-accent {
-    color: var(--site-primary-ink, var(--site-primary)) !important;
-  }
-  .hc-hero-img-wrap {
-    transform: none !important;
-  }
-  .hc-hero-zone .hc-hero-sub {
-    color: var(--site-muted) !important;
-    font-size: 0.875rem !important;
-    line-height: 1.55 !important;
-  }
-  .hc-hero-zone .hc-hero-phone {
-    color: var(--site-text) !important;
-  }
-  .hc-hero-h1 {
-    font-size: 1.5rem !important;
-    line-height: 1.06 !important;
-  }
-  .hc-hero-cta {
-    font-size: 0.78rem !important;
-    padding: 0.65rem 1.25rem !important;
-  }
-}
 
 /* Desktop preview mode inside Website Builder always stays overlaid even in narrow split panes */
 [data-preview-device='desktop'] .hc-hero-zone {
