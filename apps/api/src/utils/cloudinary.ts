@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env';
+import { recordProblem } from '../lib/superadmin-store';
+import { AppError } from './errors';
 
 export function isCloudinaryConfigured(): boolean {
   return Boolean(
@@ -57,7 +59,7 @@ export async function uploadBase64ToCloudinary(
   }
   if (!isCloudinaryConfigured()) {
     if (process.env.NODE_ENV === 'production') {
-      throw new Error('CLOUDINARY_REQUIRED: Configure Cloudinary so images are never stored as base64.');
+      throw new AppError(400, 'CLOUDINARY_REQUIRED', 'Cloudinary is not configured on the server.');
     }
     return trimmed;
   }
@@ -77,11 +79,17 @@ export async function uploadBase64ToCloudinary(
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Cloudinary upload failed (${res.status}): ${errText.slice(0, 180)}`);
+    recordProblem({
+      severity: 'high',
+      category: 'storage',
+      title: `Cloudinary upload failed (${res.status})`,
+      details: `Cloud: ${signed.cloudName} | Folder: ${folder} | Error: ${errText.slice(0, 180)}`,
+    });
+    throw new AppError(400, 'CLOUDINARY_UPLOAD_FAILED', `Image upload failed (${res.status}): ${errText.slice(0, 140)}`);
   }
   const data = (await res.json()) as { secure_url?: string; url?: string };
   if (!data.secure_url && !data.url) {
-    throw new Error('Cloudinary upload did not return a URL');
+    throw new AppError(400, 'CLOUDINARY_UPLOAD_FAILED', 'Cloudinary upload did not return a URL');
   }
   return data.secure_url || data.url || trimmed;
 }
