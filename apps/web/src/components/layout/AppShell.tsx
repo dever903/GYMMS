@@ -446,11 +446,13 @@ export function AppShell({
             !
           </div>
           <h1 className="text-lg font-bold text-[#CDB4DB]">
-            {gymAccess.reason === 'TRIAL_EXPIRED'
-              ? '10-Day Free Trial Expired'
-              : gymAccess.reason === 'PLAN_EXPIRED'
-                ? 'Gym Plan Expired'
-                : 'Dashboard Locked'}
+            {gymAccess.reason === 'GYM_SUSPENDED'
+              ? 'Gym Account Suspended'
+              : gymAccess.reason === 'TRIAL_EXPIRED'
+                ? '10-Day Free Trial Expired'
+                : gymAccess.reason === 'PLAN_EXPIRED'
+                  ? 'Gym Plan Expired'
+                  : 'Dashboard Locked'}
           </h1>
           <p className="text-sm text-[#8996AD]">
             {gymAccess.message || 'Your access is currently locked. Contact Admin at 6398743132 to activate or unlock.'}

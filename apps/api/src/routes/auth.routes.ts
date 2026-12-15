@@ -309,6 +309,20 @@ router.post(
       );
     }
 
+    if (user.gymId && user.role !== 'SUPER_ADMIN') {
+      const gymRow = await prisma.gym.findUnique({
+        where: { id: user.gymId },
+        select: { status: true },
+      });
+      if (gymRow?.status === 'SUSPENDED') {
+        throw new AppError(
+          403,
+          'GYM_SUSPENDED',
+          'Your gym account has been suspended. Contact Admin at 6398743132.'
+        );
+      }
+    }
+
     await prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
@@ -459,7 +473,7 @@ router.get(
         isEmailVerified: true,
         isActive: true,
         lastLoginAt: true,
-        gym: { select: { id: true, name: true, slug: true, gymCode: true, currency: true, timezone: true, createdAt: true } },
+        gym: { select: { id: true, name: true, slug: true, gymCode: true, currency: true, timezone: true, status: true, createdAt: true } },
         branch: { select: { id: true, name: true, code: true } },
       },
     });
@@ -470,7 +484,15 @@ router.get(
 
     const staffAccess = user.gymId ? findStaffByUserId(user.gymId, user.id) : undefined;
     const gymAccess = user.gymId && user.role !== 'SUPER_ADMIN'
-      ? evaluateGymAccess(user.gymId, user.gym?.createdAt)
+      ? user.gym?.status === 'SUSPENDED'
+        ? {
+            locked: true,
+            reason: 'GYM_SUSPENDED',
+            message: 'Your gym account has been suspended. Contact Admin at 6398743132.',
+            daysRemaining: 0,
+            status: 'LOCKED',
+          }
+        : evaluateGymAccess(user.gymId, user.gym?.createdAt)
       : null;
 
     res.json({

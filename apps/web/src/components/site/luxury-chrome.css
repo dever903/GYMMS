@@ -763,16 +763,16 @@
     background: var(--site-bg, #0b0b0d) !important;
     border-top: 1px solid var(--site-border, rgba(255, 255, 255, 0.1));
   }
-  .hc-hero-zone:not([data-builder-preview='true']) h1,
-  .hc-hero-zone:not([data-builder-preview='true']) p,
-  .hc-hero-zone:not([data-builder-preview='true']) a {
+  .hc-hero-zone h1,
+  .hc-hero-zone p,
+  .hc-hero-zone a {
     transform: none !important;
-    width: auto !important;
+    width: 100% !important;
     max-width: 100% !important;
     white-space: normal !important;
   }
   .hc-hero-zone .hc-hero-h1 {
-    font-size: clamp(1.15rem, 5.2cqw, 1.85rem) !important;
+    font-size: clamp(1rem, 4.6cqw, 1.55rem) !important;
     line-height: 1.08 !important;
   }
   .hc-hero-zone .hc-hero-sub {

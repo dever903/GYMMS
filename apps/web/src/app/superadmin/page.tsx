@@ -1507,29 +1507,60 @@ export default function SuperAdminPage() {
 
         {tab === 'locks' && (
           <div className="space-y-6">
+            {/* Section 1: Gym Locks, 10-Day Free Trial & Plan Categories (Monthly / Quarterly / Annual / Custom) */}
             <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-4">
               <div>
-                <h2 className="text-sm font-semibold text-[#CDB4DB]">Gym Locks, 10-Day Free Trial, Custom Plans &amp; Website Maintenance</h2>
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">Gym Locks, 10-Day Free Trial &amp; Plans</h2>
                 <p className="text-xs text-[#8996AD]">
-                  Every new gym starts with a 10-day Free Trial, then locks automatically (showing admin contact 6398743132) until you assign a plan or unlock dates.
+                  Every new gym starts with a 10-day Free Trial, then locks automatically (showing admin contact 6398743132). Create/assign Monthly, Quarterly, Annual, or Custom plans and lock/unlock dates.
                 </p>
               </div>
               <div className="space-y-3">
                 {lockGyms.map((g) => {
                   const rec = g.access?.record || {};
+                  const toLocalDt = (iso?: string | null) => {
+                    if (!iso) return '';
+                    const d = new Date(iso);
+                    const off = d.getTimezoneOffset() * 60000;
+                    return new Date(d.getTime() - off).toISOString().slice(0, 16);
+                  };
                   const draft = lockDrafts[g.gymId] || {
+                    planCategory: 'Custom',
                     planName: rec.planName || '',
                     planStartsAt: rec.planStartsAt ? rec.planStartsAt.slice(0, 10) : '',
                     planEndsAt: rec.planEndsAt ? rec.planEndsAt.slice(0, 10) : '',
                     unlockFrom: rec.unlockFrom ? rec.unlockFrom.slice(0, 10) : '',
                     unlockUntil: rec.unlockUntil ? rec.unlockUntil.slice(0, 10) : '',
                     maintenanceEnabled: Boolean(rec.maintenanceEnabled),
-                    maintenanceFrom: rec.maintenanceFrom ? rec.maintenanceFrom.slice(0, 16) : '',
-                    maintenanceUntil: rec.maintenanceUntil ? rec.maintenanceUntil.slice(0, 16) : '',
+                    maintenanceFrom: toLocalDt(rec.maintenanceFrom),
+                    maintenanceUntil: toLocalDt(rec.maintenanceUntil),
                     maintenanceMessage: rec.maintenanceMessage || '',
                   };
                   const setField = (patch: Record<string, any>) =>
                     setLockDrafts((prev) => ({ ...prev, [g.gymId]: { ...draft, ...patch } }));
+
+                  const applyPlanCategory = (cat: string) => {
+                    const now = new Date();
+                    const startStr = now.toISOString().slice(0, 10);
+                    const daysMap: Record<string, number> = {
+                      '10-Day Free Trial': 10,
+                      Monthly: 30,
+                      Quarterly: 90,
+                      'Half-Yearly': 180,
+                      Annual: 365,
+                    };
+                    if (daysMap[cat]) {
+                      const end = new Date(now.getTime() + daysMap[cat] * 24 * 60 * 60 * 1000);
+                      setField({
+                        planCategory: cat,
+                        planName: cat,
+                        planStartsAt: startStr,
+                        planEndsAt: end.toISOString().slice(0, 10),
+                      });
+                    } else {
+                      setField({ planCategory: 'Custom' });
+                    }
+                  };
 
                   return (
                     <div key={g.gymId} className="rounded-xl border border-[#CDB4DB]/[0.1] bg-[#151F35] p-4 space-y-3 text-xs">
@@ -1543,44 +1574,59 @@ export default function SuperAdminPage() {
                             <span className={g.access?.locked ? 'text-rose-300 font-semibold' : 'text-[#D1F568] font-semibold'}>
                               {g.access?.status} {g.access?.locked ? '(LOCKED)' : `(${g.access?.daysRemaining}d left)`}
                             </span>
-                            {rec.maintenanceEnabled ? ' · Website Maintenance ON' : ''}
                           </p>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const nextLocked = !g.access?.locked;
-                              const res = await saFetch<{ access: any; maintenance: any }>(`/locks/${g.gymId}`, {
-                                method: 'PUT',
-                                body: JSON.stringify({
-                                  isManuallyLocked: nextLocked,
-                                  accessStatus: nextLocked ? 'LOCKED' : rec.planEndsAt ? 'ACTIVE_PLAN' : 'TRIAL',
-                                }),
-                              });
-                              setLockGyms((prev) =>
-                                prev.map((x) => (x.gymId === g.gymId ? { ...x, access: res.access, maintenance: res.maintenance } : x))
-                              );
-                              toast({ title: nextLocked ? 'Dashboard locked' : 'Dashboard unlocked', variant: 'success' });
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold ${
-                              g.access?.locked ? 'bg-[#D1F568] text-[#0A1020]' : 'bg-rose-600 text-white'
-                            }`}
-                          >
-                            {g.access?.locked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                            <span>{g.access?.locked ? 'Unlock Now' : 'Lock Now'}</span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextLocked = !g.access?.locked;
+                            const res = await saFetch<{ access: any; maintenance: any }>(`/locks/${g.gymId}`, {
+                              method: 'PUT',
+                              body: JSON.stringify({
+                                isManuallyLocked: nextLocked,
+                                accessStatus: nextLocked ? 'LOCKED' : rec.planEndsAt ? 'ACTIVE_PLAN' : 'TRIAL',
+                              }),
+                            });
+                            setLockGyms((prev) =>
+                              prev.map((x) => (x.gymId === g.gymId ? { ...x, access: res.access, maintenance: res.maintenance } : x))
+                            );
+                            toast({ title: nextLocked ? 'Dashboard locked' : 'Dashboard unlocked', variant: 'success' });
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold ${
+                            g.access?.locked ? 'bg-[#D1F568] text-[#0A1020]' : 'bg-rose-600 text-white'
+                          }`}
+                        >
+                          {g.access?.locked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                          <span>{g.access?.locked ? 'Unlock Now' : 'Lock Now'}</span>
+                        </button>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
-                        <input
-                          type="text"
-                          placeholder="Custom Plan Name"
-                          value={draft.planName}
-                          onChange={(e) => setField({ planName: e.target.value })}
-                          className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2.5 py-1.5 text-[#CDB4DB]"
-                        />
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Plan Category</span>
+                          <select
+                            value={draft.planCategory}
+                            onChange={(e) => applyPlanCategory(e.target.value)}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1.5 text-[#CDB4DB]"
+                          >
+                            <option value="10-Day Free Trial">10-Day Free Trial</option>
+                            <option value="Monthly">Monthly (30d)</option>
+                            <option value="Quarterly">Quarterly (90d)</option>
+                            <option value="Half-Yearly">Half-Yearly (180d)</option>
+                            <option value="Annual">Annual (365d)</option>
+                            <option value="Custom">Custom</option>
+                          </select>
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Plan Name</span>
+                          <input
+                            type="text"
+                            placeholder="Custom Plan Name"
+                            value={draft.planName}
+                            onChange={(e) => setField({ planName: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2.5 py-1.5 text-[#CDB4DB]"
+                          />
+                        </label>
                         <label className="space-y-0.5">
                           <span className="text-[10px] text-[#8996AD]">Plan Start</span>
                           <input
@@ -1619,51 +1665,118 @@ export default function SuperAdminPage() {
                         </label>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4 border-t border-[#CDB4DB]/[0.08] pt-2">
-                        <label className="flex items-center gap-2 text-[#CDB4DB]">
-                          <input
-                            type="checkbox"
-                            checked={draft.maintenanceEnabled}
-                            onChange={(e) => setField({ maintenanceEnabled: e.target.checked })}
-                          />
-                          <span>Website Maintenance (Coming Soon)</span>
-                        </label>
-                        <input
-                          type="datetime-local"
-                          value={draft.maintenanceFrom}
-                          onChange={(e) => setField({ maintenanceFrom: e.target.value })}
-                          className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1 text-[#CDB4DB]"
-                        />
-                        <input
-                          type="datetime-local"
-                          value={draft.maintenanceUntil}
-                          onChange={(e) => setField({ maintenanceUntil: e.target.value })}
-                          className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1 text-[#CDB4DB]"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Maintenance / Coming Soon message"
-                          value={draft.maintenanceMessage}
-                          onChange={(e) => setField({ maintenanceMessage: e.target.value })}
-                          className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2.5 py-1 text-[#CDB4DB]"
-                        />
-                      </div>
-
                       <div className="flex justify-end">
                         <button
                           type="button"
                           onClick={async () => {
                             const hasPlan = Boolean(draft.planEndsAt);
+                            const isTrialCat = draft.planCategory === '10-Day Free Trial';
                             const res = await saFetch<{ access: any; maintenance: any }>(`/locks/${g.gymId}`, {
                               method: 'PUT',
                               body: JSON.stringify({
-                                accessStatus: hasPlan ? 'ACTIVE_PLAN' : rec.accessStatus === 'LOCKED' ? 'LOCKED' : 'TRIAL',
+                                accessStatus: isTrialCat ? 'TRIAL' : hasPlan ? 'ACTIVE_PLAN' : rec.accessStatus === 'LOCKED' ? 'LOCKED' : 'TRIAL',
                                 isManuallyLocked: false,
                                 planName: draft.planName || null,
                                 planStartsAt: draft.planStartsAt ? new Date(draft.planStartsAt).toISOString() : null,
                                 planEndsAt: draft.planEndsAt ? new Date(`${draft.planEndsAt}T23:59:59Z`).toISOString() : null,
+                                ...(isTrialCat && draft.planEndsAt ? { trialEndsAt: new Date(`${draft.planEndsAt}T23:59:59Z`).toISOString() } : {}),
                                 unlockFrom: draft.unlockFrom ? new Date(draft.unlockFrom).toISOString() : null,
                                 unlockUntil: draft.unlockUntil ? new Date(`${draft.unlockUntil}T23:59:59Z`).toISOString() : null,
+                              }),
+                            });
+                            setLockGyms((prev) =>
+                              prev.map((x) => (x.gymId === g.gymId ? { ...x, access: res.access, maintenance: res.maintenance } : x))
+                            );
+                            toast({ title: `Saved plan & lock for ${g.gymName}`, variant: 'success' });
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#D1F568] px-3 py-1.5 font-semibold text-[#0A1020]"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>Save Lock / Plan</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Section 2: Separate Website Maintenance Mode (Coming Soon) */}
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-4">
+              <div>
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">Website Maintenance Mode (Separate Control)</h2>
+                <p className="text-xs text-[#8996AD]">
+                  Temporarily show a &quot;Coming Soon / Under Maintenance&quot; screen on a gym&apos;s public website without affecting their dashboard trial or plan.
+                </p>
+              </div>
+              <div className="space-y-3">
+                {lockGyms.map((g) => {
+                  const rec = g.access?.record || {};
+                  const toLocalDt = (iso?: string | null) => {
+                    if (!iso) return '';
+                    const d = new Date(iso);
+                    const off = d.getTimezoneOffset() * 60000;
+                    return new Date(d.getTime() - off).toISOString().slice(0, 16);
+                  };
+                  const draft = lockDrafts[g.gymId] || {
+                    maintenanceEnabled: Boolean(rec.maintenanceEnabled),
+                    maintenanceFrom: toLocalDt(rec.maintenanceFrom),
+                    maintenanceUntil: toLocalDt(rec.maintenanceUntil),
+                    maintenanceMessage: rec.maintenanceMessage || '',
+                  };
+                  const setField = (patch: Record<string, any>) =>
+                    setLockDrafts((prev) => ({ ...prev, [g.gymId]: { ...draft, ...patch } }));
+
+                  return (
+                    <div key={`maint-${g.gymId}`} className="rounded-xl border border-[#CDB4DB]/[0.1] bg-[#151F35] p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-[#CDB4DB]">{g.gymName}</p>
+                        <label className="flex items-center gap-2 text-[#CDB4DB] font-medium">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(draft.maintenanceEnabled)}
+                            onChange={(e) => setField({ maintenanceEnabled: e.target.checked })}
+                          />
+                          <span>Enable Maintenance (Coming Soon)</span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Maintenance From</span>
+                          <input
+                            type="datetime-local"
+                            value={draft.maintenanceFrom || ''}
+                            onChange={(e) => setField({ maintenanceFrom: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1.5 text-[#CDB4DB]"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Maintenance Until</span>
+                          <input
+                            type="datetime-local"
+                            value={draft.maintenanceUntil || ''}
+                            onChange={(e) => setField({ maintenanceUntil: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1.5 text-[#CDB4DB]"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Coming Soon Message</span>
+                          <input
+                            type="text"
+                            placeholder="e.g. Sorry for the inconvenience..."
+                            value={draft.maintenanceMessage || ''}
+                            onChange={(e) => setField({ maintenanceMessage: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2.5 py-1.5 text-[#CDB4DB]"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await saFetch<{ access: any; maintenance: any }>(`/locks/${g.gymId}`, {
+                              method: 'PUT',
+                              body: JSON.stringify({
                                 maintenanceEnabled: Boolean(draft.maintenanceEnabled),
                                 maintenanceFrom: draft.maintenanceFrom ? new Date(draft.maintenanceFrom).toISOString() : null,
                                 maintenanceUntil: draft.maintenanceUntil ? new Date(draft.maintenanceUntil).toISOString() : null,
@@ -1673,12 +1786,12 @@ export default function SuperAdminPage() {
                             setLockGyms((prev) =>
                               prev.map((x) => (x.gymId === g.gymId ? { ...x, access: res.access, maintenance: res.maintenance } : x))
                             );
-                            toast({ title: `Saved lock/plan & maintenance for ${g.gymName}`, variant: 'success' });
+                            toast({ title: `Saved maintenance settings for ${g.gymName}`, variant: 'success' });
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#D1F568] px-3 py-1.5 font-semibold text-[#0A1020]"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#3985FF] px-3 py-1.5 font-semibold text-white"
                         >
                           <Save className="h-3.5 w-3.5" />
-                          <span>Save Lock / Plan / Maintenance</span>
+                          <span>Save Maintenance</span>
                         </button>
                       </div>
                     </div>
