@@ -10,6 +10,7 @@ import {
   getOrCreateWebsiteConfig,
   listMachines,
 } from '../lib/website-store';
+import { evaluateMaintenanceMode } from '../lib/gym-access-store';
 import { AppError, asyncHandler } from '../utils/errors';
 
 const router = Router();
@@ -103,6 +104,24 @@ router.get(
 
     const flags = getGymFeatureFlags(gym.id);
     const config = getOrCreateWebsiteConfig(gym.id, gym.name, gym.gymCode);
+    const maintenance = evaluateMaintenanceMode(gym.id);
+
+    if (maintenance.inMaintenance) {
+      res.json({
+        success: true,
+        data: {
+          comingSoon: true,
+          reason: 'MAINTENANCE',
+          gymName: gym.name,
+          slug,
+          maintenanceUntil: maintenance.until,
+          maintenanceMessage:
+            maintenance.message ||
+            'Website is currently under maintenance. We will be back soon!',
+        },
+      });
+      return;
+    }
 
     if (
       !flags.modules.websiteBuilder ||
@@ -238,6 +257,24 @@ router.post(
 
     const flags = getGymFeatureFlags(gym.id);
     const config = getOrCreateWebsiteConfig(gym.id, gym.name, gym.gymCode);
+    const maintenance = evaluateMaintenanceMode(gym.id);
+
+    if (maintenance.inMaintenance) {
+      res.json({
+        success: true,
+        data: {
+          comingSoon: true,
+          reason: 'MAINTENANCE',
+          gymName: gym.name,
+          slug,
+          maintenanceUntil: maintenance.until,
+          maintenanceMessage:
+            maintenance.message ||
+            'Website is currently under maintenance. We will be back soon!',
+        },
+      });
+      return;
+    }
     if (
       !flags.modules.websiteBuilder ||
       !config.isPublished ||

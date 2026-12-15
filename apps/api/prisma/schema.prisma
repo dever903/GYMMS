@@ -565,3 +565,37 @@ model UserPasswordVault {
   @@index([gymId])
   @@map("user_password_vault")
 }
+
+model GymAccessControl {
+  gymId              String    @id @map("gym_id")
+  accessStatus       String    @default("TRIAL") @map("access_status")
+  trialStartedAt     DateTime  @default(now()) @map("trial_started_at")
+  trialEndsAt        DateTime  @map("trial_ends_at")
+  planName           String?   @map("plan_name")
+  planStartsAt       DateTime? @map("plan_starts_at")
+  planEndsAt         DateTime? @map("plan_ends_at")
+  unlockFrom         DateTime? @map("unlock_from")
+  unlockUntil        DateTime? @map("unlock_until")
+  isManuallyLocked   Boolean   @default(false) @map("is_manually_locked")
+  lockReason         String?   @map("lock_reason")
+  maintenanceEnabled Boolean   @default(false) @map("maintenance_enabled")
+  maintenanceFrom    DateTime? @map("maintenance_from")
+  maintenanceUntil   DateTime? @map("maintenance_until")
+  maintenanceMessage String?   @map("maintenance_message")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@map("gym_access_controls")
+}
+
+model WebsiteArchive {
+  id           String   @id @default(cuid())
+  gymId        String   @map("gym_id")
+  gymCode      String   @map("gym_code")
+  templateId   String   @map("template_id")
+  snapshotJson Json     @map("snapshot_json")
+  archivedAt   DateTime @default(now()) @map("archived_at")
+
+  @@index([gymId])
+  @@index([gymCode])
+  @@map("website_archives")
+}

@@ -15,6 +15,13 @@ import { listAllGymWebsites, purgeWebsiteDataForGym, setWebsiteEditUnlocked } fr
 import { prisma } from '../lib/prisma';
 import { getDecryptedUserPasswords, saveEncryptedUserPassword } from '../lib/password-vault';
 import {
+  deleteWebsiteArchive,
+  evaluateGymAccess,
+  evaluateMaintenanceMode,
+  listWebsiteArchives,
+  updateGymAccess,
+} from '../lib/gym-access-store';
+import {
   ALL_FEATURE_MODULES,
   buildFeatureTemplate,
   findGymIdByPlainCode,
@@ -1192,6 +1199,132 @@ router.patch(
     });
 
     res.json({ success: true, data: { updated: true, password } });
+  })
+);
+
+// GET /api/superadmin/locks — list all gyms with trial/plan/lock/maintenance status
+router.get(
+  '/locks',
+  asyncHandler(async (_req, res) => {
+    const gyms = await prisma.gym.findMany({
+      select: { id: true, name: true, slug: true, gymCode: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const items = gyms.map((g) => ({
+      gymId: g.id,
+      gymName: g.name,
+      slug: g.slug,
+      gymCode: g.gymCode,
+      createdAt: g.createdAt.toISOString(),
+      access: evaluateGymAccess(g.id, g.createdAt),
+      maintenance: evaluateMaintenanceMode(g.id),
+    }));
+    res.json({ success: true, data: { gyms: items } });
+  })
+);
+
+// PUT /api/superadmin/locks/:gymId — lock/unlock, custom dates, custom plan, or maintenance mode
+router.put(
+  '/locks/:gymId',
+  asyncHandler(async (req, res) => {
+    const gymId = String(req.params.gymId);
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { id: true, name: true, createdAt: true } });
+    if (!gym) throw new AppError(404, 'GYM_NOT_FOUND', 'Gym not found');
+
+    const body = z
+      .object({
+        accessStatus: z.enum(['TRIAL', 'ACTIVE_PLAN', 'LOCKED']).optional(),
+        isManuallyLocked: z.boolean().optional(),
+        lockReason: z.string().max(300).nullable().optional(),
+        planName: z.string().max(120).nullable().optional(),
+        planStartsAt: z.string().nullable().optional(),
+        planEndsAt: z.string().nullable().optional(),
+        unlockFrom: z.string().nullable().optional(),
+        unlockUntil: z.string().nullable().optional(),
+        trialEndsAt: z.string().nullable().optional(),
+        maintenanceEnabled: z.boolean().optional(),
+        maintenanceFrom: z.string().nullable().optional(),
+        maintenanceUntil: z.string().nullable().optional(),
+        maintenanceMessage: z.string().max(300).nullable().optional(),
+      })
+      .parse(req.body ?? {});
+
+    const updated = updateGymAccess(
+      gymId,
+      {
+        ...(body.accessStatus !== undefined ? { accessStatus: body.accessStatus } : {}),
+        ...(body.isManuallyLocked !== undefined ? { isManuallyLocked: body.isManuallyLocked } : {}),
+        ...(body.lockReason !== undefined ? { lockReason: body.lockReason } : {}),
+        ...(body.planName !== undefined ? { planName: body.planName } : {}),
+        ...(body.planStartsAt !== undefined ? { planStartsAt: body.planStartsAt } : {}),
+        ...(body.planEndsAt !== undefined ? { planEndsAt: body.planEndsAt } : {}),
+        ...(body.unlockFrom !== undefined ? { unlockFrom: body.unlockFrom } : {}),
+        ...(body.unlockUntil !== undefined ? { unlockUntil: body.unlockUntil } : {}),
+        ...(body.trialEndsAt ? { trialEndsAt: body.trialEndsAt } : {}),
+        ...(body.maintenanceEnabled !== undefined ? { maintenanceEnabled: body.maintenanceEnabled } : {}),
+        ...(body.maintenanceFrom !== undefined ? { maintenanceFrom: body.maintenanceFrom } : {}),
+        ...(body.maintenanceUntil !== undefined ? { maintenanceUntil: body.maintenanceUntil } : {}),
+        ...(body.maintenanceMessage !== undefined ? { maintenanceMessage: body.maintenanceMessage } : {}),
+      },
+      gym.createdAt
+    );
+
+    recordSuperAdminAudit({
+      actorId: req.superAdmin!.sub,
+      actorEmail: req.superAdmin!.email,
+      action: 'GYM_ACCESS_LOCK_UPDATED',
+      targetGymId: gymId,
+      before: null,
+      after: updated as unknown as Record<string, unknown>,
+      ip: req.ip ?? '127.0.0.1',
+    });
+
+    res.json({
+      success: true,
+      data: {
+        access: evaluateGymAccess(gymId, gym.createdAt),
+        maintenance: evaluateMaintenanceMode(gymId),
+      },
+    });
+  })
+);
+
+// GET /api/superadmin/website-recycle-bin
+router.get(
+  '/website-recycle-bin',
+  asyncHandler(async (_req, res) => {
+    const archives = listWebsiteArchives();
+    const gyms = await prisma.gym.findMany({ select: { id: true, name: true } });
+    const gymMap = new Map(gyms.map((g) => [g.id, g.name]));
+    res.json({
+      success: true,
+      data: {
+        archives: archives.map((a) => ({
+          ...a,
+          gymName: gymMap.get(a.gymId) ?? 'Gym',
+        })),
+      },
+    });
+  })
+);
+
+// DELETE /api/superadmin/website-recycle-bin/:id — permanently delete archived website
+router.delete(
+  '/website-recycle-bin/:id',
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    const ok = deleteWebsiteArchive(id);
+    if (!ok) throw new AppError(404, 'ARCHIVE_NOT_FOUND', 'Archived website not found');
+    recordSuperAdminAudit({
+      actorId: req.superAdmin!.sub,
+      actorEmail: req.superAdmin!.email,
+      action: 'WEBSITE_ARCHIVE_PERMANENTLY_DELETED',
+      targetGymId: null,
+      before: { id },
+      after: null,
+      ip: req.ip ?? '127.0.0.1',
+    });
+    res.json({ success: true, data: { deleted: true } });
   })
 );
 

@@ -178,7 +178,8 @@ export default function WebsiteBuilderPage() {
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
-  const isLocked = isPublished && !editUnlockedAfterPublish;
+  const isTemplateLocked = isPublished && !editUnlockedAfterPublish;
+  const isLocked = false; // Content editing & Republish stay open; only template switching locks unless Super Admin allows
 
   const [selectedElement, setSelectedElement] = useState<HeroElementKey>('headline');
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
@@ -379,7 +380,7 @@ export default function WebsiteBuilderPage() {
 
   const handlePublish = async () => {
     const code = publishGymCode.trim();
-    if (!/^\d{6}$/.test(code)) {
+    if (!isPublished && !/^\d{6}$/.test(code)) {
       setStep('publish');
       toast({
         title: '6-digit Gym Code required',
@@ -393,13 +394,17 @@ export default function WebsiteBuilderPage() {
       await handleSaveDraft(true);
       const res = await apiFetch<{ config: any; publicUrl: string }>('/website/publish', {
         method: 'POST',
-        body: JSON.stringify({ gymCode: code }),
+        body: JSON.stringify(/^\d{6}$/.test(code) ? { gymCode: code } : {}),
       });
-      setAssignedGymCode(code);
+      if (/^\d{6}$/.test(code)) setAssignedGymCode(code);
       setIsPublished(true);
       setPublishedAt(res.config?.publishedAt ?? new Date().toISOString());
       setHasUnsaved(false);
-      toast({ title: 'Website is now LIVE!', description: res.publicUrl, variant: 'success' });
+      toast({
+        title: isPublished ? 'Website republished!' : 'Website is now LIVE!',
+        description: res.publicUrl,
+        variant: 'success',
+      });
     } catch (err) {
       toast({
         title: 'Publish failed',
@@ -618,24 +623,24 @@ export default function WebsiteBuilderPage() {
           )}
           <button
             type="button"
-            disabled={publishing || isLocked || !isWbEnabled('wbPublish')}
+            disabled={publishing || !isWbEnabled('wbPublish')}
             onClick={handlePublish}
             title={!isWbEnabled('wbPublish') ? 'Disabled by Super Admin' : undefined}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#D1F568] px-4 py-1.5 text-xs font-semibold text-[#0A1020] disabled:opacity-40"
           >
-            {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-            <span>{isLocked ? 'Locked' : publishing ? 'Publishing...' : 'Publish'}</span>
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>{publishing ? 'Publishing...' : isPublished ? 'Republish' : 'Publish'}</span>
           </button>
         </div>
       </header>
       <main className="flex-1 p-4 sm:p-5">
-      {isLocked && (
+      {isTemplateLocked && (
         <div className="mb-4 flex items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
           <Lock className="h-4 w-4 shrink-0 text-amber-300" />
           <div>
-            <p className="font-semibold text-amber-100">Website setup is completed and locked</p>
+            <p className="font-semibold text-amber-100">Template is locked after publish</p>
             <p className="text-amber-200/80">
-              After first-time publish, changes to template, colors, fonts, content, and machines are locked. Contact Super Admin to unlock editing for your gym.
+              You can edit your text, images, machines, gallery, and click Republish anytime. Switching to a different template requires Super Admin approval (max 3 sites per 6-digit code).
             </p>
           </div>
         </div>
@@ -715,7 +720,7 @@ export default function WebsiteBuilderPage() {
                       >
                         <button
                           type="button"
-                          disabled={isLocked}
+                          disabled={isTemplateLocked}
                           onClick={() =>
                             updateDraft((d) => {
                               const curTitle = (d.hero?.title || '').trim();
@@ -958,11 +963,12 @@ export default function WebsiteBuilderPage() {
                               ...(d.hero.stickers || []),
                               {
                                 id: nextId,
-                                kind: 'text',
+                                kind: 'text-box',
+                                page: previewPage,
                                 label: 'NEW TEXT',
-                                x: 18,
-                                y: 24,
-                                size: 28,
+                                x: 20,
+                                y: 26,
+                                scale: 1,
                                 color: d.theme.primaryColor || '#FFFFFF',
                                 opacity: 1,
                                 rotate: 0,
@@ -1147,7 +1153,7 @@ export default function WebsiteBuilderPage() {
                         <p className="font-semibold text-[#CDB4DB]">Element Size &amp; Movement (Click on preview or pick)</p>
                         <button
                           type="button"
-                          disabled={isLocked}
+                          disabled={isTemplateLocked}
                           onClick={() => {
                             if (typeof window !== 'undefined') {
                               try {
@@ -1308,7 +1314,7 @@ export default function WebsiteBuilderPage() {
                         </div>
                         <button
                           type="button"
-                          disabled={isLocked}
+                          disabled={isTemplateLocked}
                           onClick={() => {
                             if (selectedElement === 'headerCta' && typeof window !== 'undefined') {
                               try {

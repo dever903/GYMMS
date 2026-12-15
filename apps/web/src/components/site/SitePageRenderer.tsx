@@ -14,7 +14,15 @@ export function SitePageRenderer({
   page: WebsitePageKey;
 }) {
   if (!res || res.comingSoon || !res.gymProfile || !res.websiteConfig) {
-    return <SiteComingSoon gymName={res?.gymName} />;
+    const r = res as (PublicSiteResponse & { maintenanceUntil?: string | null; maintenanceMessage?: string | null }) | null;
+    return (
+      <SiteComingSoon
+        gymName={r?.gymName}
+        reason={r?.reason}
+        maintenanceUntil={r?.maintenanceUntil}
+        maintenanceMessage={r?.maintenanceMessage}
+      />
+    );
   }
 
   if (res.websiteConfig.pages?.[page] === false) {

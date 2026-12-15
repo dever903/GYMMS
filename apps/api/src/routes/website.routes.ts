@@ -3,6 +3,11 @@ import { z } from 'zod';
 import { logActivity } from '../lib/luxury-store';
 import { prisma } from '../lib/prisma';
 import { getGymFeatureFlags, getOrCreateGymCodeEntry, recordImageEvent } from '../lib/superadmin-store';
+import {
+  archiveWebsiteSnapshot,
+  countArchivedWebsitesForCode,
+  MAX_SITES_PER_GYM_CODE,
+} from '../lib/gym-access-store';
 import { uploadBase64ToCloudinary } from '../utils/cloudinary';
 import {
   createMachine,
@@ -15,6 +20,7 @@ import {
   reorderMachines,
   revertWebsiteDraft,
   saveWebsiteDraft,
+  setWebsiteEditUnlocked,
   updateMachine,
 } from '../lib/website-store';
 import { requireAuth, requireModulePermission, requireTenant } from '../middleware/auth';
@@ -33,12 +39,19 @@ function ensureWebsiteEnabled(gymId: string) {
 
 function ensureWebsiteEditable(gymId: string) {
   ensureWebsiteEnabled(gymId);
+}
+
+function ensureTemplateEditable(gymId: string, nextTemplateId?: string) {
   const cfg = getOrCreateWebsiteConfig(gymId);
-  if (isWebsiteEditLocked(cfg)) {
+  if (
+    nextTemplateId &&
+    nextTemplateId !== cfg.templateId &&
+    isWebsiteEditLocked(cfg)
+  ) {
     throw new AppError(
       403,
-      'WEBSITE_LOCKED',
-      'Website setup is completed and locked. Ask Super Admin to unlock editing.'
+      'TEMPLATE_LOCKED',
+      'Template cannot be changed after publish unless Super Admin unlocks template switching.'
     );
   }
 }
@@ -104,6 +117,7 @@ router.put(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
+    ensureTemplateEditable(gymId, typeof req.body?.templateId === 'string' ? req.body.templateId : undefined);
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
     const folderBase = `gyms/${gym?.gymCode || gymId}`;
     const payload = { ...(req.body ?? {}) };
@@ -176,12 +190,18 @@ router.post(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
-    const { gymCode: submittedCode } = z
+    const currentCfg = getOrCreateWebsiteConfig(gymId);
+    const isRepublishSameTemplate =
+      currentCfg.isPublished &&
+      (!currentCfg.draftConfig?.templateId || currentCfg.draftConfig.templateId === currentCfg.templateId);
+
+    const parsedBody = z
       .object({
         gymCode: z
           .string()
           .trim()
-          .regex(/^\d{6}$/, 'Enter your 6-digit Gym Code before publishing'),
+          .regex(/^\d{6}$/, 'Enter your 6-digit Gym Code before publishing')
+          .optional(),
       })
       .parse(req.body ?? {});
 
@@ -192,25 +212,56 @@ router.post(
     if (!gym) throw new AppError(404, 'GYM_NOT_FOUND', 'Gym not found');
 
     let effectiveGymCode = gym.gymCode;
-    if (effectiveGymCode) {
-      if (effectiveGymCode !== submittedCode) {
-        throw new AppError(
-          403,
-          'INVALID_GYM_CODE',
-          'The 6-digit Gym Code does not match this gym. Assigned codes can never be changed.'
-        );
+    if (!isRepublishSameTemplate) {
+      const submittedCode = parsedBody.gymCode;
+      if (!submittedCode) {
+        throw new AppError(400, 'GYM_CODE_REQUIRED', 'Enter your 6-digit Gym Code before publishing');
       }
-    } else {
-      const conflict = await prisma.gym.findFirst({
-        where: { gymCode: submittedCode, NOT: { id: gymId } },
-        select: { id: true },
-      });
-      if (conflict) {
-        throw new AppError(409, 'GYM_CODE_TAKEN', 'This 6-digit Gym Code is already assigned to another gym');
+      if (effectiveGymCode) {
+        if (effectiveGymCode !== submittedCode) {
+          throw new AppError(
+            403,
+            'INVALID_GYM_CODE',
+            'The 6-digit Gym Code does not match this gym. Assigned codes can never be changed.'
+          );
+        }
+      } else {
+        const conflict = await prisma.gym.findFirst({
+          where: { gymCode: submittedCode, NOT: { id: gymId } },
+          select: { id: true },
+        });
+        if (conflict) {
+          throw new AppError(409, 'GYM_CODE_TAKEN', 'This 6-digit Gym Code is already assigned to another gym');
+        }
+        await prisma.gym.update({ where: { id: gymId }, data: { gymCode: submittedCode } });
+        getOrCreateGymCodeEntry(gymId, submittedCode);
+        effectiveGymCode = submittedCode;
       }
-      await prisma.gym.update({ where: { id: gymId }, data: { gymCode: submittedCode } });
-      getOrCreateGymCodeEntry(gymId, submittedCode);
-      effectiveGymCode = submittedCode;
+
+      // If switching template on an already-published site, enforce max 3 sites per 6-digit code & archive old site to Super Admin Recycle Bin
+      if (currentCfg.isPublished && currentCfg.draftConfig?.templateId && currentCfg.draftConfig.templateId !== currentCfg.templateId) {
+        const codeKey = effectiveGymCode || gymId;
+        const archivedCount = countArchivedWebsitesForCode(codeKey);
+        if (1 + archivedCount >= MAX_SITES_PER_GYM_CODE) {
+          throw new AppError(
+            409,
+            'MAX_SITES_REACHED',
+            'Maximum 3 websites per 6-digit code (1 live + 2 in Super Admin Recycle Bin). Ask Super Admin to permanently delete an archived website first.'
+          );
+        }
+        archiveWebsiteSnapshot({
+          gymId,
+          gymCode: codeKey,
+          templateId: currentCfg.templateId,
+          snapshotJson: {
+            templateId: currentCfg.templateId,
+            hero: currentCfg.hero,
+            theme: currentCfg.theme,
+            publishedAt: currentCfg.publishedAt,
+          },
+        });
+        setWebsiteEditUnlocked(gymId, false, gym.name);
+      }
     }
 
     const published = publishWebsiteConfig(gymId, gym.name, effectiveGymCode);
@@ -292,6 +343,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
+    ensureTemplateEditable(gymId, typeof req.body?.templateId === 'string' ? req.body.templateId : undefined);
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
     const body = machineSchema.parse(req.body);
     if (body.image) {
@@ -346,6 +398,7 @@ router.put(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
+    ensureTemplateEditable(gymId, typeof req.body?.templateId === 'string' ? req.body.templateId : undefined);
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
     const patch = machineSchema.partial().parse(req.body);
     if (patch.image) {
@@ -374,6 +427,7 @@ router.delete(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
+    ensureTemplateEditable(gymId, typeof req.body?.templateId === 'string' ? req.body.templateId : undefined);
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
     const existingMachine = listMachines(gymId, false, gym?.gymCode).find((m) => m.id === String(req.params.id));
     const ok = deleteMachine(gymId, String(req.params.id));

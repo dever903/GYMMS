@@ -237,6 +237,7 @@ function renderStickerVisual(st: HeroStickerItem) {
           <span>{st.label?.trim() || 'Certified Feature'}</span>
         </span>
       );
+    case ('text' as HeroStickerItem['kind']):
     case 'text-box':
       return (
         <span

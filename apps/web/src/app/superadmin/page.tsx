@@ -25,6 +25,8 @@ import {
   ArrowLeft,
   Trash2,
   Save,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { DateRangeFilter, DateRangeValue, getInitialDateRange } from '@/components/ui/DateRangeFilter';
@@ -45,6 +47,7 @@ type TabKey =
   | 'storage'
   | 'problems'
   | 'passwords'
+  | 'locks'
   | 'backups'
   | 'mail'
   | 'audit'
@@ -59,6 +62,7 @@ const NAV: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ class
   { key: 'storage', label: 'Storage', icon: HardDrive },
   { key: 'problems', label: 'Problems', icon: AlertTriangle },
   { key: 'passwords', label: 'Passwords', icon: KeyRound },
+  { key: 'locks', label: 'Locks & Plans', icon: Lock },
   { key: 'backups', label: 'Backups', icon: Database },
   { key: 'mail', label: 'Mail Center', icon: Mail },
   { key: 'audit', label: 'Audit Log', icon: History },
@@ -135,6 +139,9 @@ export default function SuperAdminPage() {
   const [editingPwUserId, setEditingPwUserId] = useState<string | null>(null);
   const [editingPwValue, setEditingPwValue] = useState('');
   const [savingSaPw, setSavingSaPw] = useState(false);
+  const [lockGyms, setLockGyms] = useState<any[]>([]);
+  const [websiteArchives, setWebsiteArchives] = useState<any[]>([]);
+  const [lockDrafts, setLockDrafts] = useState<Record<string, any>>({});
   const [backups, setBackups] = useState<any[]>([]);
   const [mailData, setMailData] = useState<any>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -272,6 +279,13 @@ export default function SuperAdminPage() {
         ]);
         setPasswordUsers(pwRes.users || []);
         if (gRes?.gyms) setGyms(gRes.gyms);
+      } else if (tab === 'locks') {
+        const [lRes, aRes] = await Promise.all([
+          saFetch<{ gyms: any[] }>('/locks'),
+          saFetch<{ archives: any[] }>('/website-recycle-bin'),
+        ]);
+        setLockGyms(lRes.gyms || []);
+        setWebsiteArchives(aRes.archives || []);
       } else if (tab === 'backups') {
         const b = await saFetch<{ backups: any[] }>('/backups');
         setBackups(b.backups || []);
@@ -1487,6 +1501,227 @@ export default function SuperAdminPage() {
                     ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'locks' && (
+          <div className="space-y-6">
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-4">
+              <div>
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">Gym Locks, 10-Day Free Trial, Custom Plans &amp; Website Maintenance</h2>
+                <p className="text-xs text-[#8996AD]">
+                  Every new gym starts with a 10-day Free Trial, then locks automatically (showing admin contact 6398743132) until you assign a plan or unlock dates.
+                </p>
+              </div>
+              <div className="space-y-3">
+                {lockGyms.map((g) => {
+                  const rec = g.access?.record || {};
+                  const draft = lockDrafts[g.gymId] || {
+                    planName: rec.planName || '',
+                    planStartsAt: rec.planStartsAt ? rec.planStartsAt.slice(0, 10) : '',
+                    planEndsAt: rec.planEndsAt ? rec.planEndsAt.slice(0, 10) : '',
+                    unlockFrom: rec.unlockFrom ? rec.unlockFrom.slice(0, 10) : '',
+                    unlockUntil: rec.unlockUntil ? rec.unlockUntil.slice(0, 10) : '',
+                    maintenanceEnabled: Boolean(rec.maintenanceEnabled),
+                    maintenanceFrom: rec.maintenanceFrom ? rec.maintenanceFrom.slice(0, 16) : '',
+                    maintenanceUntil: rec.maintenanceUntil ? rec.maintenanceUntil.slice(0, 16) : '',
+                    maintenanceMessage: rec.maintenanceMessage || '',
+                  };
+                  const setField = (patch: Record<string, any>) =>
+                    setLockDrafts((prev) => ({ ...prev, [g.gymId]: { ...draft, ...patch } }));
+
+                  return (
+                    <div key={g.gymId} className="rounded-xl border border-[#CDB4DB]/[0.1] bg-[#151F35] p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-[#CDB4DB]">
+                            {g.gymName} {g.gymCode ? <span className="text-[11px] text-[#8996AD]">({g.gymCode})</span> : null}
+                          </p>
+                          <p className="text-[#8996AD]">
+                            Status:{' '}
+                            <span className={g.access?.locked ? 'text-rose-300 font-semibold' : 'text-[#D1F568] font-semibold'}>
+                              {g.access?.status} {g.access?.locked ? '(LOCKED)' : `(${g.access?.daysRemaining}d left)`}
+                            </span>
+                            {rec.maintenanceEnabled ? ' · Website Maintenance ON' : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextLocked = !g.access?.locked;
+                              const res = await saFetch<{ access: any; maintenance: any }>(`/locks/${g.gymId}`, {
+                                method: 'PUT',
+                                body: JSON.stringify({
+                                  isManuallyLocked: nextLocked,
+                                  accessStatus: nextLocked ? 'LOCKED' : rec.planEndsAt ? 'ACTIVE_PLAN' : 'TRIAL',
+                                }),
+                              });
+                              setLockGyms((prev) =>
+                                prev.map((x) => (x.gymId === g.gymId ? { ...x, access: res.access, maintenance: res.maintenance } : x))
+                              );
+                              toast({ title: nextLocked ? 'Dashboard locked' : 'Dashboard unlocked', variant: 'success' });
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold ${
+                              g.access?.locked ? 'bg-[#D1F568] text-[#0A1020]' : 'bg-rose-600 text-white'
+                            }`}
+                          >
+                            {g.access?.locked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                            <span>{g.access?.locked ? 'Unlock Now' : 'Lock Now'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                        <input
+                          type="text"
+                          placeholder="Custom Plan Name"
+                          value={draft.planName}
+                          onChange={(e) => setField({ planName: e.target.value })}
+                          className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2.5 py-1.5 text-[#CDB4DB]"
+                        />
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Plan Start</span>
+                          <input
+                            type="date"
+                            value={draft.planStartsAt}
+                            onChange={(e) => setField({ planStartsAt: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1 text-[#CDB4DB]"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Plan End</span>
+                          <input
+                            type="date"
+                            value={draft.planEndsAt}
+                            onChange={(e) => setField({ planEndsAt: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1 text-[#CDB4DB]"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Unlock From</span>
+                          <input
+                            type="date"
+                            value={draft.unlockFrom}
+                            onChange={(e) => setField({ unlockFrom: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1 text-[#CDB4DB]"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Unlock Until</span>
+                          <input
+                            type="date"
+                            value={draft.unlockUntil}
+                            onChange={(e) => setField({ unlockUntil: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1 text-[#CDB4DB]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4 border-t border-[#CDB4DB]/[0.08] pt-2">
+                        <label className="flex items-center gap-2 text-[#CDB4DB]">
+                          <input
+                            type="checkbox"
+                            checked={draft.maintenanceEnabled}
+                            onChange={(e) => setField({ maintenanceEnabled: e.target.checked })}
+                          />
+                          <span>Website Maintenance (Coming Soon)</span>
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={draft.maintenanceFrom}
+                          onChange={(e) => setField({ maintenanceFrom: e.target.value })}
+                          className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1 text-[#CDB4DB]"
+                        />
+                        <input
+                          type="datetime-local"
+                          value={draft.maintenanceUntil}
+                          onChange={(e) => setField({ maintenanceUntil: e.target.value })}
+                          className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1 text-[#CDB4DB]"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Maintenance / Coming Soon message"
+                          value={draft.maintenanceMessage}
+                          onChange={(e) => setField({ maintenanceMessage: e.target.value })}
+                          className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2.5 py-1 text-[#CDB4DB]"
+                        />
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const hasPlan = Boolean(draft.planEndsAt);
+                            const res = await saFetch<{ access: any; maintenance: any }>(`/locks/${g.gymId}`, {
+                              method: 'PUT',
+                              body: JSON.stringify({
+                                accessStatus: hasPlan ? 'ACTIVE_PLAN' : rec.accessStatus === 'LOCKED' ? 'LOCKED' : 'TRIAL',
+                                isManuallyLocked: false,
+                                planName: draft.planName || null,
+                                planStartsAt: draft.planStartsAt ? new Date(draft.planStartsAt).toISOString() : null,
+                                planEndsAt: draft.planEndsAt ? new Date(`${draft.planEndsAt}T23:59:59Z`).toISOString() : null,
+                                unlockFrom: draft.unlockFrom ? new Date(draft.unlockFrom).toISOString() : null,
+                                unlockUntil: draft.unlockUntil ? new Date(`${draft.unlockUntil}T23:59:59Z`).toISOString() : null,
+                                maintenanceEnabled: Boolean(draft.maintenanceEnabled),
+                                maintenanceFrom: draft.maintenanceFrom ? new Date(draft.maintenanceFrom).toISOString() : null,
+                                maintenanceUntil: draft.maintenanceUntil ? new Date(draft.maintenanceUntil).toISOString() : null,
+                                maintenanceMessage: draft.maintenanceMessage || null,
+                              }),
+                            });
+                            setLockGyms((prev) =>
+                              prev.map((x) => (x.gymId === g.gymId ? { ...x, access: res.access, maintenance: res.maintenance } : x))
+                            );
+                            toast({ title: `Saved lock/plan & maintenance for ${g.gymName}`, variant: 'success' });
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#D1F568] px-3 py-1.5 font-semibold text-[#0A1020]"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>Save Lock / Plan / Maintenance</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">Website Recycle Bin (Max 3 per 6-digit code)</h2>
+                <p className="text-xs text-[#8996AD]">
+                  When an owner switches templates (after Super Admin approval), the previous site moves here. Permanently delete to free up a slot.
+                </p>
+              </div>
+              {websiteArchives.length === 0 ? (
+                <p className="text-xs text-[#8996AD]">No archived websites in Recycle Bin.</p>
+              ) : (
+                <div className="space-y-2">
+                  {websiteArchives.map((a) => (
+                    <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CDB4DB]/10 bg-[#151F35] px-4 py-3 text-xs">
+                      <div>
+                        <p className="font-semibold text-[#CDB4DB]">
+                          {a.gymName} · Template: {a.templateId} · Code: {a.gymCode}
+                        </p>
+                        <p className="text-[#8996AD]">Archived {formatDateTime(a.archivedAt)}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await saFetch(`/website-recycle-bin/${a.id}`, { method: 'DELETE' });
+                          setWebsiteArchives((prev) => prev.filter((x) => x.id !== a.id));
+                          toast({ title: 'Archived website permanently deleted', variant: 'success' });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 font-medium text-white"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete Permanently</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

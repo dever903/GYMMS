@@ -771,6 +771,17 @@
     max-width: 100% !important;
     white-space: normal !important;
   }
+  .hc-hero-zone .hc-hero-h1 {
+    font-size: clamp(1.15rem, 5.2cqw, 1.85rem) !important;
+    line-height: 1.08 !important;
+  }
+  .hc-hero-zone .hc-hero-sub {
+    font-size: clamp(0.78rem, 3.1cqw, 0.95rem) !important;
+  }
+  .hc-hero-zone .hc-hero-cta {
+    font-size: clamp(0.75rem, 2.8cqw, 0.88rem) !important;
+    padding: 8px 16px !important;
+  }
   .hc-hero-zone .hc-hero-line1,
   .hc-hero-zone .hc-hero-line2 {
     color: var(--site-text) !important;

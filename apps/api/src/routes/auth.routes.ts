@@ -26,6 +26,7 @@ import {
 import { generateOtpCode, hashOtp, sendOtpEmail, verifyOtpHash } from '../utils/otp';
 import { hashPassword, verifyPassword } from '../utils/password';
 import { saveEncryptedUserPassword } from '../lib/password-vault';
+import { evaluateGymAccess, getOrCreateGymAccess } from '../lib/gym-access-store';
 
 const router = Router();
 router.use(authRateLimiter);
@@ -244,6 +245,7 @@ router.post(
 
     // Lock lifetime 6-digit Gym Code immediately and allot staggered daily digest time (11:30 PM + 1 min/gym)
     await saveEncryptedUserPassword(result.user.id, result.gym.id, body.password);
+    getOrCreateGymAccess(result.gym.id);
     getOrCreateGymCodeEntry(result.gym.id, result.gym.gymCode, result.user.id);
     const totalGyms = await prisma.gym.count();
     updateExtendedSettings(result.gym.id, {
@@ -457,7 +459,7 @@ router.get(
         isEmailVerified: true,
         isActive: true,
         lastLoginAt: true,
-        gym: { select: { id: true, name: true, slug: true, gymCode: true, currency: true, timezone: true } },
+        gym: { select: { id: true, name: true, slug: true, gymCode: true, currency: true, timezone: true, createdAt: true } },
         branch: { select: { id: true, name: true, code: true } },
       },
     });
@@ -467,6 +469,9 @@ router.get(
     }
 
     const staffAccess = user.gymId ? findStaffByUserId(user.gymId, user.id) : undefined;
+    const gymAccess = user.gymId && user.role !== 'SUPER_ADMIN'
+      ? evaluateGymAccess(user.gymId, user.gym?.createdAt)
+      : null;
 
     res.json({
       success: true,
@@ -474,6 +479,7 @@ router.get(
         user: {
           ...user,
           permissions: staffAccess?.permissions ?? null,
+          gymAccess,
         },
       },
     });

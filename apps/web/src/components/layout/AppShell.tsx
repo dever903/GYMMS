@@ -437,6 +437,47 @@ export function AppShell({
     );
   }
 
+  const gymAccess = (user as { gymAccess?: { locked?: boolean; reason?: string | null; message?: string | null } }).gymAccess;
+  if (gymAccess?.locked && user.role !== 'SUPER_ADMIN') {
+    return (
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#0A1020] px-6 text-center text-[#CDB4DB]">
+        <div className="max-w-md rounded-2xl border border-rose-500/30 bg-[#1B2942] p-6 shadow-2xl space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/20 text-rose-300 font-bold text-lg">
+            !
+          </div>
+          <h1 className="text-lg font-bold text-[#CDB4DB]">
+            {gymAccess.reason === 'TRIAL_EXPIRED'
+              ? '10-Day Free Trial Expired'
+              : gymAccess.reason === 'PLAN_EXPIRED'
+                ? 'Gym Plan Expired'
+                : 'Dashboard Locked'}
+          </h1>
+          <p className="text-sm text-[#8996AD]">
+            {gymAccess.message || 'Your access is currently locked. Contact Admin at 6398743132 to activate or unlock.'}
+          </p>
+          <div className="rounded-xl border border-[#CDB4DB]/10 bg-[#151F35] p-3 text-sm font-semibold text-[#D1F568]">
+            Admin Contact: <a href="tel:6398743132" className="underline">6398743132</a>
+          </div>
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <a
+              href="tel:6398743132"
+              className="rounded-xl bg-[#D1F568] px-4 py-2 text-xs font-semibold text-[#0A1020]"
+            >
+              Call Admin (6398743132)
+            </a>
+            <button
+              type="button"
+              onClick={logout}
+              className="rounded-xl border border-[#CDB4DB]/15 px-4 py-2 text-xs text-[#CDB4DB]"
+            >
+              Logout
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-[100dvh] bg-[#0A1020] text-[#CDB4DB]">
       <div
