@@ -14,6 +14,7 @@ import {
   Settings,
   LogOut,
   Eye,
+  EyeOff,
   KeyRound,
   Download,
   RotateCcw,
@@ -43,6 +44,7 @@ type TabKey =
   | 'features'
   | 'storage'
   | 'problems'
+  | 'passwords'
   | 'backups'
   | 'mail'
   | 'audit'
@@ -56,6 +58,7 @@ const NAV: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ class
   { key: 'features', label: 'Feature Control', icon: Sliders },
   { key: 'storage', label: 'Storage', icon: HardDrive },
   { key: 'problems', label: 'Problems', icon: AlertTriangle },
+  { key: 'passwords', label: 'Passwords', icon: KeyRound },
   { key: 'backups', label: 'Backups', icon: Database },
   { key: 'mail', label: 'Mail Center', icon: Mail },
   { key: 'audit', label: 'Audit Log', icon: History },
@@ -124,6 +127,14 @@ export default function SuperAdminPage() {
   const [storagePreviewImg, setStoragePreviewImg] = useState<{ url: string; title: string } | null>(null);
   const [problems, setProblems] = useState<any[]>([]);
   const [problemFilter, setProblemFilter] = useState<'open' | 'resolved' | 'all'>('open');
+  const [passwordUsers, setPasswordUsers] = useState<any[]>([]);
+  const [passwordGymFilter, setPasswordGymFilter] = useState('');
+  const [passwordRoleFilter, setPasswordRoleFilter] = useState('');
+  const [passwordSearch, setPasswordSearch] = useState('');
+  const [revealedSaPasswords, setRevealedSaPasswords] = useState<Record<string, boolean>>({});
+  const [editingPwUserId, setEditingPwUserId] = useState<string | null>(null);
+  const [editingPwValue, setEditingPwValue] = useState('');
+  const [savingSaPw, setSavingSaPw] = useState(false);
   const [backups, setBackups] = useState<any[]>([]);
   const [mailData, setMailData] = useState<any>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -254,6 +265,13 @@ export default function SuperAdminPage() {
       } else if (tab === 'problems') {
         const p = await saFetch<{ problems: any[] }>(`/problems?status=${problemFilter}`);
         setProblems(p.problems || []);
+      } else if (tab === 'passwords') {
+        const [pwRes, gRes] = await Promise.all([
+          saFetch<{ users: any[] }>('/passwords'),
+          gyms.length === 0 ? saFetch<{ gyms: any[] }>('/gyms') : Promise.resolve(null),
+        ]);
+        setPasswordUsers(pwRes.users || []);
+        if (gRes?.gyms) setGyms(gRes.gyms);
       } else if (tab === 'backups') {
         const b = await saFetch<{ backups: any[] }>('/backups');
         setBackups(b.backups || []);
@@ -1264,6 +1282,192 @@ export default function SuperAdminPage() {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {tab === 'passwords' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-4 text-xs">
+              <div>
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">All Passwords (Owners, Staff &amp; Trainers)</h2>
+                <p className="text-[#8996AD]">View or change login passwords for any gym owner, branch manager, receptionist, or trainer.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Search name, email, gym..."
+                  value={passwordSearch}
+                  onChange={(e) => setPasswordSearch(e.target.value)}
+                  className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-3 py-1.5 text-xs text-[#CDB4DB]"
+                />
+                <select
+                  value={passwordGymFilter}
+                  onChange={(e) => setPasswordGymFilter(e.target.value)}
+                  className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2.5 py-1.5 text-xs text-[#CDB4DB]"
+                >
+                  <option value="">All Gyms</option>
+                  {gyms.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={passwordRoleFilter}
+                  onChange={(e) => setPasswordRoleFilter(e.target.value)}
+                  className="rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2.5 py-1.5 text-xs text-[#CDB4DB]"
+                >
+                  <option value="">All Roles</option>
+                  <option value="GYM_OWNER">Gym Owner</option>
+                  <option value="BRANCH_MANAGER">Branch Manager</option>
+                  <option value="RECEPTIONIST">Receptionist</option>
+                  <option value="TRAINER">Trainer</option>
+                  <option value="ACCOUNTANT">Accountant</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942]">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#CDB4DB]/[0.08] bg-[#151F35] text-[#8996AD]">
+                  <tr>
+                    <th className="px-4 py-3">Gym</th>
+                    <th className="px-4 py-3">User</th>
+                    <th className="px-4 py-3">Role</th>
+                    <th className="px-4 py-3">Password</th>
+                    <th className="px-4 py-3 text-right">Change Password</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                  {passwordUsers
+                    .filter((u) => {
+                      if (passwordGymFilter && u.gymId !== passwordGymFilter) return false;
+                      if (passwordRoleFilter && u.role !== passwordRoleFilter) return false;
+                      if (passwordSearch.trim()) {
+                        const q = passwordSearch.toLowerCase();
+                        return (
+                          String(u.fullName || '').toLowerCase().includes(q) ||
+                          String(u.email || '').toLowerCase().includes(q) ||
+                          String(u.gymName || '').toLowerCase().includes(q)
+                        );
+                      }
+                      return true;
+                    })
+                    .map((u) => (
+                      <tr key={u.id}>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#CDB4DB]">{u.gymName}</p>
+                          {u.gymCode && <p className="text-[11px] text-[#8996AD]">Code: {u.gymCode}</p>}
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#CDB4DB]">{u.fullName}</p>
+                          <p className="text-[11px] text-[#8996AD]">{u.email}</p>
+                        </td>
+                        <td className="px-4 py-3 text-[#8996AD]">{String(u.role || '').replace('_', ' ')}</td>
+                        <td className="px-4 py-3">
+                          {u.password ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <code className="rounded bg-[#0A1020] px-2 py-0.5 text-xs text-[#CDB4DB]">
+                                {revealedSaPasswords[u.id] ? u.password : '••••••••'}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedSaPasswords((prev) => ({ ...prev, [u.id]: !prev[u.id] }))
+                                }
+                                className="rounded p-1 text-[#8996AD] hover:text-[#CDB4DB]"
+                                title={revealedSaPasswords[u.id] ? 'Hide' : 'Show'}
+                              >
+                                {revealedSaPasswords[u.id] ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(u.password);
+                                  toast({ title: 'Password copied', variant: 'success' });
+                                }}
+                                className="rounded p-1 text-[#8996AD] hover:text-[#CDB4DB]"
+                                title="Copy"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[#8996AD]">Not recorded yet</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {editingPwUserId === u.id ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                minLength={6}
+                                value={editingPwValue}
+                                onChange={(e) => setEditingPwValue(e.target.value)}
+                                placeholder="New password (6+ chars)"
+                                className="w-40 rounded-lg border border-[#CDB4DB]/20 bg-[#0A1020] px-2.5 py-1 text-xs text-[#CDB4DB]"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingSaPw || editingPwValue.length < 6}
+                                onClick={async () => {
+                                  setSavingSaPw(true);
+                                  try {
+                                    const res = await saFetch<{ password: string }>(`/passwords/${u.id}`, {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({ password: editingPwValue }),
+                                    });
+                                    setPasswordUsers((prev) =>
+                                      prev.map((row) =>
+                                        row.id === u.id ? { ...row, password: res.password } : row
+                                      )
+                                    );
+                                    toast({ title: `Password updated for ${u.fullName}`, variant: 'success' });
+                                    setEditingPwUserId(null);
+                                    setEditingPwValue('');
+                                  } catch (err) {
+                                    toast({
+                                      title: err instanceof Error ? err.message : 'Failed to update password',
+                                      variant: 'error',
+                                    });
+                                  } finally {
+                                    setSavingSaPw(false);
+                                  }
+                                }}
+                                className="rounded-lg bg-[#D1F568] px-2.5 py-1 text-xs font-medium text-[#0A1020] disabled:opacity-50"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPwUserId(null);
+                                  setEditingPwValue('');
+                                }}
+                                className="rounded-lg border border-[#CDB4DB]/15 px-2 py-1 text-xs text-[#8996AD]"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPwUserId(u.id);
+                                setEditingPwValue('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2.5 py-1 text-xs font-medium text-[#CDB4DB] hover:border-[#3985FF]/50"
+                            >
+                              <KeyRound className="h-3 w-3" />
+                              <span>Change</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

@@ -25,6 +25,7 @@ import {
 } from '../utils/jwt';
 import { generateOtpCode, hashOtp, sendOtpEmail, verifyOtpHash } from '../utils/otp';
 import { hashPassword, verifyPassword } from '../utils/password';
+import { saveEncryptedUserPassword } from '../lib/password-vault';
 
 const router = Router();
 router.use(authRateLimiter);
@@ -242,6 +243,7 @@ router.post(
     });
 
     // Lock lifetime 6-digit Gym Code immediately and allot staggered daily digest time (11:30 PM + 1 min/gym)
+    await saveEncryptedUserPassword(result.user.id, result.gym.id, body.password);
     getOrCreateGymCodeEntry(result.gym.id, result.gym.gymCode, result.user.id);
     const totalGyms = await prisma.gym.count();
     updateExtendedSettings(result.gym.id, {
@@ -693,6 +695,8 @@ router.post(
         tx
       );
     });
+
+    await saveEncryptedUserPassword(otpRecord.userId, otpRecord.gymId, newPassword);
 
     res.json({ success: true, data: { reset: true } });
   })

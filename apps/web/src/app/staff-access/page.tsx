@@ -10,6 +10,8 @@ import {
   LogOut,
   Monitor,
   Wand2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { Modal } from '@/components/ui/Modal';
@@ -53,6 +55,7 @@ interface StaffUser {
   isActive: boolean;
   permissions?: StaffPermissions;
   lastLoginAt?: string;
+  visiblePassword?: string | null;
 }
 
 interface StaffSession {
@@ -148,6 +151,36 @@ export default function StaffAccessPage() {
   // Sessions Modal
   const [sessionsTarget, setSessionsTarget] = useState<StaffUser | null>(null);
   const [sessions, setSessions] = useState<StaffSession[]>([]);
+
+  // Staff / Trainer Password Visibility & Change Modal
+  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
+  const [passwordTarget, setPasswordTarget] = useState<StaffUser | null>(null);
+  const [newStaffPassword, setNewStaffPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const handleChangeStaffPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordTarget || newStaffPassword.length < 6) return;
+    setSavingPassword(true);
+    try {
+      await apiFetch(`/staff/${passwordTarget.id}/password`, {
+        method: 'PATCH',
+        body: JSON.stringify({ password: newStaffPassword }),
+      });
+      toast({ title: `Password updated for ${passwordTarget.fullName}`, variant: 'success' });
+      setPasswordTarget(null);
+      setNewStaffPassword('');
+      await loadData();
+    } catch (err) {
+      toast({
+        title: 'Failed to update password',
+        description: err instanceof ApiError ? err.message : undefined,
+        variant: 'error',
+      });
+    } finally {
+      setSavingPassword(false);
+    }
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -402,6 +435,7 @@ export default function StaffAccessPage() {
                   <tr>
                     <th className="px-4 py-3">Staff member</th>
                     <th className="px-4 py-3">Role</th>
+                    <th className="px-4 py-3">Password</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Last login</th>
                     <th className="px-4 py-3 text-right">Actions</th>
@@ -415,6 +449,44 @@ export default function StaffAccessPage() {
                         <p className="text-xs text-[#8996AD]">{u.email}</p>
                       </td>
                       <td className="px-4 py-3 text-[#8996AD]">{u.role.replace('_', ' ')}</td>
+                      <td className="px-4 py-3">
+                        <div className="inline-flex items-center gap-1.5">
+                          {u.visiblePassword ? (
+                            <>
+                              <code className="rounded bg-[#0A1020] px-2 py-0.5 text-xs text-[#CDB4DB]">
+                                {revealedPasswords[u.id] ? u.visiblePassword : '••••••••'}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedPasswords((prev) => ({ ...prev, [u.id]: !prev[u.id] }))
+                                }
+                                title={revealedPasswords[u.id] ? 'Hide password' : 'Show password'}
+                                className="rounded p-1 text-[#8996AD] hover:text-[#CDB4DB]"
+                              >
+                                {revealedPasswords[u.id] ? (
+                                  <EyeOff className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Eye className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(u.visiblePassword || '');
+                                  toast({ title: 'Password copied', variant: 'success' });
+                                }}
+                                title="Copy password"
+                                className="rounded p-1 text-[#8996AD] hover:text-[#CDB4DB]"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-xs text-[#8996AD]">Not recorded</span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={u.isActive ? 'ACTIVE' : 'INACTIVE'} />
                       </td>
@@ -430,6 +502,17 @@ export default function StaffAccessPage() {
                           >
                             <Shield className="h-3 w-3" />
                             <span>Permissions</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPasswordTarget(u);
+                              setNewStaffPassword('');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#CDB4DB]/[0.08] bg-[#151F35] px-2.5 py-1 text-xs font-medium text-[#CDB4DB]"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>Password</span>
                           </button>
                           <button
                             type="button"
@@ -683,6 +766,47 @@ export default function StaffAccessPage() {
             )}
           </div>
         </div>
+      </Modal>
+
+      {/* Change Staff / Trainer Password Modal */}
+      <Modal
+        open={Boolean(passwordTarget)}
+        onClose={() => setPasswordTarget(null)}
+        title={`Change password: ${passwordTarget?.fullName ?? ''}`}
+        maxWidth="sm"
+      >
+        <form onSubmit={handleChangeStaffPassword} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-[#8996AD]">
+              New password (min 6 characters)
+            </label>
+            <input
+              type="text"
+              required
+              minLength={6}
+              value={newStaffPassword}
+              onChange={(e) => setNewStaffPassword(e.target.value)}
+              placeholder="Enter new password"
+              className="mt-1 w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setPasswordTarget(null)}
+              className="rounded-lg border border-[#CDB4DB]/[0.08] px-3 py-1.5 text-xs text-[#8996AD]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingPassword}
+              className="rounded-lg bg-[#ffc8dd] px-4 py-1.5 text-xs font-medium text-[#0A1020] disabled:opacity-50"
+            >
+              {savingPassword ? 'Saving...' : 'Update password'}
+            </button>
+          </div>
+        </form>
       </Modal>
     </AppShell>
   );

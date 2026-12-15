@@ -19,6 +19,7 @@ import { prisma } from '../lib/prisma';
 import { requireAuth, requireModulePermission, requireRole, requireTenant } from '../middleware/auth';
 import { AppError, asyncHandler } from '../utils/errors';
 import { hashPassword, verifyPassword } from '../utils/password';
+import { getDecryptedUserPasswords, saveEncryptedUserPassword } from '../lib/password-vault';
 
 const router = Router();
 router.use(requireAuth, requireTenant);
@@ -82,10 +83,58 @@ router.get(
     const gymId = req.tenantGymId;
     if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
 
+    let staffList = listStaff(gymId);
+    const dbUsers = await prisma.user.findMany({
+      where: {
+        gymId,
+        role: { in: ['BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER', 'ACCOUNTANT'] },
+      },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        role: true,
+        isActive: true,
+        lastLoginAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const knownUserIds = new Set(staffList.map((s) => s.userId));
+    for (const u of dbUsers) {
+      if (!knownUserIds.has(u.id)) {
+        const defaultTemplate =
+          u.role === 'BRANCH_MANAGER' ? 'Manager' : u.role === 'TRAINER' ? 'Trainer' : 'Receptionist';
+        const created = createStaffRecord({
+          userId: u.id,
+          gymId,
+          fullName: u.fullName,
+          email: u.email,
+          phone: u.phone ?? '',
+          role: u.role as 'BRANCH_MANAGER' | 'RECEPTIONIST' | 'TRAINER' | 'ACCOUNTANT',
+          templateName: defaultTemplate,
+          isActive: u.isActive,
+          permissions: buildRoleTemplate(defaultTemplate),
+        });
+        staffList = [created, ...staffList];
+      }
+    }
+
+    const canSeePasswords = req.user!.role === 'GYM_OWNER' || req.user!.role === 'SUPER_ADMIN';
+    const vaultMap = canSeePasswords
+      ? await getDecryptedUserPasswords(staffList.map((s) => s.userId))
+      : {};
+
+    const staffWithPasswords = staffList.map((s) => ({
+      ...s,
+      visiblePassword: canSeePasswords ? (vaultMap[s.userId] ?? null) : null,
+    }));
+
     res.json({
       success: true,
       data: {
-        staff: listStaff(gymId),
+        staff: staffWithPasswords,
         templates: {
           Manager: buildRoleTemplate('Manager'),
           Receptionist: buildRoleTemplate('Receptionist'),
@@ -152,6 +201,8 @@ router.post(
       permissions,
     });
 
+    await saveEncryptedUserPassword(user.id, gymId, body.password);
+
     logActivity({
       gymId,
       actorId: req.user!.sub,
@@ -170,7 +221,59 @@ router.post(
       isSuspicious: false,
     });
 
-    res.status(201).json({ success: true, data: { staff } });
+    res.status(201).json({ success: true, data: { staff: { ...staff, visiblePassword: body.password } } });
+  })
+);
+
+// PATCH /api/staff/:id/password
+router.patch(
+  '/:id/password',
+  requireRole('SUPER_ADMIN', 'GYM_OWNER'),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId;
+    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
+
+    const { password } = z.object({ password: z.string().min(6).max(128) }).parse(req.body);
+    const staffId = String(req.params.id);
+    const current = findStaffById(gymId, staffId);
+    const targetUserId = current?.userId ?? staffId;
+
+    const user = await prisma.user.findFirst({
+      where: {
+        id: targetUserId,
+        gymId,
+        role: { in: ['BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER', 'ACCOUNTANT'] },
+      },
+    });
+    if (!user) throw new AppError(404, 'STAFF_NOT_FOUND', 'Staff member not found');
+
+    const passwordHash = await hashPassword(password);
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: user.id }, data: { passwordHash } }),
+      prisma.refreshToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } }),
+    ]);
+
+    await saveEncryptedUserPassword(user.id, gymId, password);
+
+    logActivity({
+      gymId,
+      actorId: req.user!.sub,
+      actorName: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'STAFF_PASSWORD_UPDATED',
+      module: 'staff_access',
+      entityType: 'Staff',
+      entityId: staffId,
+      entityName: `${user.fullName} (${user.role})`,
+      before: null,
+      after: { email: user.email },
+      reason: null,
+      ip: req.ip ?? '127.0.0.1',
+      device: String(req.headers['user-agent'] ?? 'Unknown').slice(0, 60),
+      isSuspicious: false,
+    });
+
+    res.json({ success: true, data: { updated: true, visiblePassword: password } });
   })
 );
 

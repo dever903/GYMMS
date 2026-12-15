@@ -553,3 +553,13 @@ model GymMachine {
   @@index([gymId, sortOrder])
   @@map("gym_machines")
 }
+
+model UserPasswordVault {
+  userId            String   @id @map("user_id")
+  gymId             String?  @map("gym_id")
+  encryptedPassword String   @map("encrypted_password")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([gymId])
+  @@map("user_password_vault")
+}

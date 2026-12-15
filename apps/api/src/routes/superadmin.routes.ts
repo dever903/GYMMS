@@ -13,6 +13,7 @@ import {
 import { purgeGymFromLuxuryStore, listActivityLogs, listSpendEntries } from '../lib/luxury-store';
 import { listAllGymWebsites, purgeWebsiteDataForGym, setWebsiteEditUnlocked } from '../lib/website-store';
 import { prisma } from '../lib/prisma';
+import { getDecryptedUserPasswords, saveEncryptedUserPassword } from '../lib/password-vault';
 import {
   ALL_FEATURE_MODULES,
   buildFeatureTemplate,
@@ -1117,6 +1118,80 @@ router.post(
     const item = reopenProblem(String(req.params.id));
     if (!item) throw new AppError(404, 'PROBLEM_NOT_FOUND', 'Problem record not found');
     res.json({ success: true, data: { problem: item } });
+  })
+);
+
+// GET /api/superadmin/passwords — list all Gym Owners, Staff, and Trainers with decrypted passwords
+router.get(
+  '/passwords',
+  asyncHandler(async (req, res) => {
+    const gymId = typeof req.query.gymId === 'string' && req.query.gymId ? req.query.gymId : undefined;
+    const role = typeof req.query.role === 'string' && req.query.role ? req.query.role : undefined;
+
+    const users = await prisma.user.findMany({
+      where: {
+        role: role
+          ? (role as 'GYM_OWNER' | 'BRANCH_MANAGER' | 'RECEPTIONIST' | 'TRAINER' | 'ACCOUNTANT')
+          : { in: ['GYM_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER', 'ACCOUNTANT'] },
+        ...(gymId ? { gymId } : {}),
+      },
+      include: {
+        gym: { select: { id: true, name: true, gymCode: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }],
+    });
+
+    const vaultMap = await getDecryptedUserPasswords(users.map((u) => u.id));
+    const records = users.map((u) => ({
+      id: u.id,
+      fullName: u.fullName,
+      email: u.email,
+      phone: u.phone,
+      role: u.role,
+      isActive: u.isActive,
+      gymId: u.gymId,
+      gymName: u.gym?.name ?? 'Unknown Gym',
+      gymCode: u.gym?.gymCode ?? null,
+      password: vaultMap[u.id] ?? null,
+      updatedAt: u.updatedAt.toISOString(),
+    }));
+
+    res.json({ success: true, data: { users: records } });
+  })
+);
+
+// PATCH /api/superadmin/passwords/:userId — change password for any Gym Owner, Staff, or Trainer
+router.patch(
+  '/passwords/:userId',
+  asyncHandler(async (req, res) => {
+    const userId = String(req.params.userId);
+    const { password } = z.object({ password: z.string().min(6).max(128) }).parse(req.body);
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { gym: { select: { id: true, name: true } } },
+    });
+    if (!user) throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
+
+    const passwordHash = await hashPassword(password);
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: user.id }, data: { passwordHash } }),
+      prisma.refreshToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } }),
+    ]);
+
+    await saveEncryptedUserPassword(user.id, user.gymId, password);
+
+    recordSuperAdminAudit({
+      actorId: req.superAdmin!.sub,
+      actorEmail: req.superAdmin!.email,
+      action: 'USER_PASSWORD_CHANGED_BY_SUPERADMIN',
+      targetGymId: user.gymId,
+      before: { email: user.email, role: user.role },
+      after: { email: user.email, role: user.role, passwordUpdated: true },
+      ip: req.ip ?? '127.0.0.1',
+    });
+
+    res.json({ success: true, data: { updated: true, password } });
   })
 );
 
