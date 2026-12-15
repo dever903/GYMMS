@@ -26,7 +26,7 @@ import {
 import { generateOtpCode, hashOtp, sendOtpEmail, verifyOtpHash } from '../utils/otp';
 import { hashPassword, verifyPassword } from '../utils/password';
 import { saveEncryptedUserPassword } from '../lib/password-vault';
-import { evaluateGymAccess, getOrCreateGymAccess } from '../lib/gym-access-store';
+import { evaluateGymAccess, evaluateMaintenanceMode, getOrCreateGymAccess } from '../lib/gym-access-store';
 
 const router = Router();
 router.use(authRateLimiter);
@@ -483,6 +483,8 @@ router.get(
     }
 
     const staffAccess = user.gymId ? findStaffByUserId(user.gymId, user.id) : undefined;
+    const maint = user.gymId && user.role !== 'SUPER_ADMIN' ? evaluateMaintenanceMode(user.gymId) : null;
+    const adminInMaint = Boolean(maint?.inMaintenance && (maint.target === 'ADMIN' || maint.target === 'BOTH'));
     const gymAccess = user.gymId && user.role !== 'SUPER_ADMIN'
       ? user.gym?.status === 'SUSPENDED'
         ? {
@@ -492,7 +494,18 @@ router.get(
             daysRemaining: 0,
             status: 'LOCKED',
           }
-        : evaluateGymAccess(user.gymId, user.gym?.createdAt)
+        : adminInMaint
+          ? {
+              locked: true,
+              reason: 'ADMIN_MAINTENANCE',
+              message:
+                maint?.message ||
+                'Admin panel is currently undergoing scheduled maintenance. Please check back shortly.',
+              maintenanceUntil: maint?.until ?? null,
+              daysRemaining: 0,
+              status: 'LOCKED',
+            }
+          : evaluateGymAccess(user.gymId, user.gym?.createdAt)
       : null;
 
     res.json({

@@ -751,36 +751,24 @@
 
 @container (max-width: 639px) {
   .hc-hero-zone {
-    position: static !important;
-    bottom: auto !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: flex-start !important;
-    gap: 10px !important;
-    padding: 18px clamp(16px, 5cqw, 64px) 24px !important;
-    background: var(--site-bg, #0b0b0d) !important;
-    border-top: 1px solid var(--site-border, rgba(255, 255, 255, 0.1));
+    gap: 3px !important;
   }
   .hc-hero-zone h1,
   .hc-hero-zone p,
   .hc-hero-zone a {
-    transform: none !important;
-    width: fit-content !important;
     max-width: 100% !important;
-    white-space: normal !important;
   }
   .hc-hero-zone .hc-hero-h1 {
-    font-size: clamp(0.95rem, 4.4cqw, 1.45rem) !important;
-    line-height: 1.08 !important;
+    font-size: clamp(0.75rem, 3.4cqw, 1.35rem) !important;
+    line-height: 1.04 !important;
   }
   .hc-hero-zone .hc-hero-sub {
-    font-size: clamp(0.78rem, 3.1cqw, 0.95rem) !important;
+    font-size: clamp(0.52rem, 1.8cqw, 0.78rem) !important;
+    line-height: 1.25 !important;
   }
   .hc-hero-zone .hc-hero-cta {
-    font-size: clamp(0.75rem, 2.8cqw, 0.88rem) !important;
-    padding: 8px 16px !important;
+    font-size: clamp(0.5rem, 1.7cqw, 0.72rem) !important;
+    padding: 4px 10px !important;
   }
   .hc-hero-zone .hc-hero-line1,
   .hc-hero-zone .hc-hero-line2 {

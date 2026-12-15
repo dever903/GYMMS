@@ -106,7 +106,7 @@ router.get(
     const config = getOrCreateWebsiteConfig(gym.id, gym.name, gym.gymCode);
     const maintenance = evaluateMaintenanceMode(gym.id);
 
-    if (maintenance.inMaintenance) {
+    if (maintenance.inMaintenance && (maintenance.target === 'WEBSITE' || maintenance.target === 'BOTH')) {
       res.json({
         success: true,
         data: {
@@ -115,9 +115,7 @@ router.get(
           gymName: gym.name,
           slug,
           maintenanceUntil: maintenance.until,
-          maintenanceMessage:
-            maintenance.message ||
-            'Website is currently under maintenance. We will be back soon!',
+          maintenanceMessage: maintenance.message || null,
         },
       });
       return;
@@ -259,7 +257,7 @@ router.post(
     const config = getOrCreateWebsiteConfig(gym.id, gym.name, gym.gymCode);
     const maintenance = evaluateMaintenanceMode(gym.id);
 
-    if (maintenance.inMaintenance) {
+    if (maintenance.inMaintenance && (maintenance.target === 'WEBSITE' || maintenance.target === 'BOTH')) {
       res.json({
         success: true,
         data: {
@@ -268,9 +266,7 @@ router.post(
           gymName: gym.name,
           slug,
           maintenanceUntil: maintenance.until,
-          maintenanceMessage:
-            maintenance.message ||
-            'Website is currently under maintenance. We will be back soon!',
+          maintenanceMessage: maintenance.message || null,
         },
       });
       return;

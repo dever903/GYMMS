@@ -146,6 +146,7 @@ export default function SuperAdminPage() {
   const [selectedMaintGymIds, setSelectedMaintGymIds] = useState<string[]>([]);
   const [bulkMaintForm, setBulkMaintForm] = useState({
     maintenanceEnabled: true,
+    maintenanceTarget: 'WEBSITE' as 'WEBSITE' | 'ADMIN' | 'BOTH',
     maintenanceFrom: '',
     maintenanceUntil: '',
     maintenanceMessage: '',
@@ -1911,7 +1912,21 @@ export default function SuperAdminPage() {
                       <span>Maintenance ON</span>
                     </label>
                   </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                    <select
+                      value={bulkMaintForm.maintenanceTarget}
+                      onChange={(e) =>
+                        setBulkMaintForm((p) => ({
+                          ...p,
+                          maintenanceTarget: e.target.value as 'WEBSITE' | 'ADMIN' | 'BOTH',
+                        }))
+                      }
+                      className="rounded-lg border border-[#CDB4DB]/15 bg-[#151F35] px-2 py-1 text-[#CDB4DB]"
+                    >
+                      <option value="WEBSITE">Public Website Only</option>
+                      <option value="ADMIN">Admin Panel Only</option>
+                      <option value="BOTH">Both Website &amp; Admin</option>
+                    </select>
                     <input
                       type="datetime-local"
                       value={bulkMaintForm.maintenanceFrom}
@@ -1946,6 +1961,7 @@ export default function SuperAdminPage() {
                               method: 'PUT',
                               body: JSON.stringify({
                                 maintenanceEnabled: bulkMaintForm.maintenanceEnabled,
+                                maintenanceTarget: bulkMaintForm.maintenanceTarget,
                                 maintenanceFrom: bulkMaintForm.maintenanceFrom
                                   ? new Date(bulkMaintForm.maintenanceFrom).toISOString()
                                   : null,
@@ -1982,6 +1998,7 @@ export default function SuperAdminPage() {
                   };
                   const draft = lockDrafts[g.gymId] || {
                     maintenanceEnabled: Boolean(rec.maintenanceEnabled),
+                    maintenanceTarget: (rec.maintenanceTarget as 'WEBSITE' | 'ADMIN' | 'BOTH') || 'WEBSITE',
                     maintenanceFrom: toLocalDt(rec.maintenanceFrom),
                     maintenanceUntil: toLocalDt(rec.maintenanceUntil),
                     maintenanceMessage: rec.maintenanceMessage || '',
@@ -2013,7 +2030,19 @@ export default function SuperAdminPage() {
                           <span>Enable Maintenance (Coming Soon)</span>
                         </label>
                       </div>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] text-[#8996AD]">Apply Maintenance To</span>
+                          <select
+                            value={draft.maintenanceTarget || 'WEBSITE'}
+                            onChange={(e) => setField({ maintenanceTarget: e.target.value })}
+                            className="w-full rounded-lg border border-[#CDB4DB]/15 bg-[#0A1020] px-2 py-1.5 text-[#CDB4DB]"
+                          >
+                            <option value="WEBSITE">Public Website Only</option>
+                            <option value="ADMIN">Admin Panel Only</option>
+                            <option value="BOTH">Both Website &amp; Admin</option>
+                          </select>
+                        </label>
                         <label className="space-y-0.5">
                           <span className="text-[10px] text-[#8996AD]">Maintenance From</span>
                           <input
@@ -2051,6 +2080,7 @@ export default function SuperAdminPage() {
                               method: 'PUT',
                               body: JSON.stringify({
                                 maintenanceEnabled: Boolean(draft.maintenanceEnabled),
+                                maintenanceTarget: draft.maintenanceTarget || 'WEBSITE',
                                 maintenanceFrom: draft.maintenanceFrom ? new Date(draft.maintenanceFrom).toISOString() : null,
                                 maintenanceUntil: draft.maintenanceUntil ? new Date(draft.maintenanceUntil).toISOString() : null,
                                 maintenanceMessage: draft.maintenanceMessage || null,

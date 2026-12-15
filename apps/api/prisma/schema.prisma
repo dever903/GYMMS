@@ -579,6 +579,7 @@ model GymAccessControl {
   isManuallyLocked   Boolean   @default(false) @map("is_manually_locked")
   lockReason         String?   @map("lock_reason")
   maintenanceEnabled Boolean   @default(false) @map("maintenance_enabled")
+  maintenanceTarget  String    @default("WEBSITE") @map("maintenance_target")
   maintenanceFrom    DateTime? @map("maintenance_from")
   maintenanceUntil   DateTime? @map("maintenance_until")
   maintenanceMessage String?   @map("maintenance_message")

@@ -437,8 +437,28 @@ export function AppShell({
     );
   }
 
-  const gymAccess = (user as { gymAccess?: { locked?: boolean; reason?: string | null; message?: string | null } }).gymAccess;
+  const gymAccess = (
+    user as {
+      gymAccess?: {
+        locked?: boolean;
+        reason?: string | null;
+        message?: string | null;
+        maintenanceUntil?: string | null;
+      };
+    }
+  ).gymAccess;
   if (gymAccess?.locked && user.role !== 'SUPER_ADMIN') {
+    const maintUntilIst = gymAccess.maintenanceUntil
+      ? new Intl.DateTimeFormat('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+          timeZone: 'Asia/Kolkata',
+        }).format(new Date(gymAccess.maintenanceUntil)) + ' IST'
+      : null;
     return (
       <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#0A1020] px-6 text-center text-[#CDB4DB]">
         <div className="max-w-md rounded-2xl border border-rose-500/30 bg-[#1B2942] p-6 shadow-2xl space-y-4">
@@ -446,17 +466,24 @@ export function AppShell({
             !
           </div>
           <h1 className="text-lg font-bold text-[#CDB4DB]">
-            {gymAccess.reason === 'GYM_SUSPENDED'
-              ? 'Gym Account Suspended'
-              : gymAccess.reason === 'TRIAL_EXPIRED'
-                ? '10-Day Free Trial Expired'
-                : gymAccess.reason === 'PLAN_EXPIRED'
-                  ? 'Gym Plan Expired'
-                  : 'Dashboard Locked'}
+            {gymAccess.reason === 'ADMIN_MAINTENANCE'
+              ? 'Admin Panel Under Maintenance'
+              : gymAccess.reason === 'GYM_SUSPENDED'
+                ? 'Gym Account Suspended'
+                : gymAccess.reason === 'TRIAL_EXPIRED'
+                  ? '10-Day Free Trial Expired'
+                  : gymAccess.reason === 'PLAN_EXPIRED'
+                    ? 'Gym Plan Expired'
+                    : 'Dashboard Locked'}
           </h1>
           <p className="text-sm text-[#8996AD]">
             {gymAccess.message || 'Your access is currently locked. Contact Admin at 6398743132 to activate or unlock.'}
           </p>
+          {maintUntilIst && (
+            <div className="rounded-xl border border-amber-400/25 bg-[#0A1020] p-2.5 text-xs font-medium text-[#D1F568]">
+              Expected back online: {maintUntilIst}
+            </div>
+          )}
           <div className="rounded-xl border border-[#CDB4DB]/10 bg-[#151F35] p-3 text-sm font-semibold text-[#D1F568]">
             Admin Contact: <a href="tel:6398743132" className="underline">6398743132</a>
           </div>

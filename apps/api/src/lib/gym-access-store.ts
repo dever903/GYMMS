@@ -22,6 +22,7 @@ export interface GymAccessRecord {
   isManuallyLocked: boolean;
   lockReason: string | null;
   maintenanceEnabled: boolean;
+  maintenanceTarget: 'WEBSITE' | 'ADMIN' | 'BOTH';
   maintenanceFrom: string | null;
   maintenanceUntil: string | null;
   maintenanceMessage: string | null;
@@ -70,6 +71,7 @@ function buildDefaultAccess(gymId: string, gymCreatedAt?: Date): GymAccessRecord
     isManuallyLocked: false,
     lockReason: null,
     maintenanceEnabled: false,
+    maintenanceTarget: 'WEBSITE',
     maintenanceFrom: null,
     maintenanceUntil: null,
     maintenanceMessage: null,
@@ -95,6 +97,7 @@ function persistAccessToDb(rec: GymAccessRecord): void {
         isManuallyLocked: rec.isManuallyLocked,
         lockReason: rec.lockReason,
         maintenanceEnabled: rec.maintenanceEnabled,
+        maintenanceTarget: rec.maintenanceTarget,
         maintenanceFrom: rec.maintenanceFrom ? new Date(rec.maintenanceFrom) : null,
         maintenanceUntil: rec.maintenanceUntil ? new Date(rec.maintenanceUntil) : null,
         maintenanceMessage: rec.maintenanceMessage,
@@ -111,6 +114,7 @@ function persistAccessToDb(rec: GymAccessRecord): void {
         isManuallyLocked: rec.isManuallyLocked,
         lockReason: rec.lockReason,
         maintenanceEnabled: rec.maintenanceEnabled,
+        maintenanceTarget: rec.maintenanceTarget,
         maintenanceFrom: rec.maintenanceFrom ? new Date(rec.maintenanceFrom) : null,
         maintenanceUntil: rec.maintenanceUntil ? new Date(rec.maintenanceUntil) : null,
         maintenanceMessage: rec.maintenanceMessage,
@@ -142,6 +146,7 @@ export async function hydrateGymAccessFromDb(): Promise<void> {
         isManuallyLocked: c.isManuallyLocked,
         lockReason: c.lockReason ?? null,
         maintenanceEnabled: c.maintenanceEnabled,
+        maintenanceTarget: (c.maintenanceTarget as 'WEBSITE' | 'ADMIN' | 'BOTH') || 'WEBSITE',
         maintenanceFrom: toIso(c.maintenanceFrom),
         maintenanceUntil: toIso(c.maintenanceUntil),
         maintenanceMessage: c.maintenanceMessage ?? null,
@@ -287,13 +292,14 @@ export function evaluateGymAccess(gymId: string, gymCreatedAt?: Date): GymAccess
 
 export function evaluateMaintenanceMode(gymId: string): {
   inMaintenance: boolean;
+  target: 'WEBSITE' | 'ADMIN' | 'BOTH';
   from: string | null;
   until: string | null;
   message: string | null;
 } {
   const rec = accessMap.get(gymId);
   if (!rec || !rec.maintenanceEnabled) {
-    return { inMaintenance: false, from: null, until: null, message: null };
+    return { inMaintenance: false, target: 'WEBSITE', from: null, until: null, message: null };
   }
   const now = Date.now();
   const fromMs = rec.maintenanceFrom ? new Date(rec.maintenanceFrom).getTime() : 0;
@@ -301,6 +307,7 @@ export function evaluateMaintenanceMode(gymId: string): {
   const inWindow = now >= fromMs && now <= untilMs;
   return {
     inMaintenance: inWindow,
+    target: rec.maintenanceTarget || 'WEBSITE',
     from: rec.maintenanceFrom,
     until: rec.maintenanceUntil,
     message: rec.maintenanceMessage,

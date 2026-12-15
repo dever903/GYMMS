@@ -658,7 +658,7 @@ export function HeroCanvasTemplate({
           <>
             {/* HERO: Uses shared .container width so hero text, header logo & footer share the exact same left edge */}
             <section className="relative w-full overflow-hidden border-b" style={{ borderColor: 'color-mix(in srgb, var(--site-text) 10%, transparent)', backgroundColor: spec.lightCanvas ? '#F8FAFC' : '#080A0F' }}>
-              <div ref={heroContainerRef} className="container !px-0 relative overflow-hidden sm:aspect-video" style={{ containerType: 'inline-size' }}>
+              <div ref={heroContainerRef} className="container !px-0 relative overflow-hidden aspect-video" style={{ containerType: 'inline-size' }}>
                 <div
                   onPointerDown={(e) => startDrag('heroImage', e)}
                   onDoubleClick={(e) => {
@@ -666,7 +666,7 @@ export function HeroCanvasTemplate({
                     e.stopPropagation();
                     onDoubleClickArea?.('heroImage');
                   }}
-                  className={`hc-hero-img-wrap relative w-full aspect-video sm:h-full ${getAnimationClass('heroImage')}`}
+                  className={`hc-hero-img-wrap relative w-full h-full ${getAnimationClass('heroImage')}`}
                   style={getTransformStyle('heroImage')}
                 >
                   {renderResizeHandles('heroImage')}
