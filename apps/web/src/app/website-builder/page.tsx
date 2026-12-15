@@ -111,7 +111,7 @@ function contrastRatio(fg: string, bg: string): number {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-function compressImage(file: File, maxW = 1200): Promise<string> {
+function compressImage(file: File, maxW = 1920): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image'));
@@ -128,8 +128,10 @@ function compressImage(file: File, maxW = 1200): Promise<string> {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) return resolve(reader.result as string);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/webp', 0.82));
+        resolve(canvas.toDataURL('image/webp', 0.92));
       };
       img.src = reader.result;
     };
@@ -939,6 +941,45 @@ export default function WebsiteBuilderPage() {
                     </select>
                   </div>
                 </div>
+
+                {isWbEnabled('wbStickersShapes') && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CDB4DB]/[0.1] bg-[#151F35] p-3 text-xs">
+                    <span className="text-[#8996AD]">Add custom text overlay on hero / image</span>
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() => {
+                        const nextId = `txt_${Date.now()}`;
+                        updateDraft((d) => ({
+                          ...d,
+                          hero: {
+                            ...d.hero,
+                            stickers: [
+                              ...(d.hero.stickers || []),
+                              {
+                                id: nextId,
+                                kind: 'text',
+                                label: 'NEW TEXT',
+                                x: 18,
+                                y: 24,
+                                size: 28,
+                                color: d.theme.primaryColor || '#FFFFFF',
+                                opacity: 1,
+                                rotate: 0,
+                              },
+                            ],
+                          },
+                        }));
+                        setSelectedStickerId(nextId);
+                        toast({ title: 'Text added — double-click it on preview to edit', variant: 'success' });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#D1F568] px-3 py-1.5 font-semibold text-[#0A1020] disabled:opacity-40"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Text</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1745,7 +1786,7 @@ export default function WebsiteBuilderPage() {
                             const f = e.target.files?.[0];
                             e.target.value = '';
                             if (!f) return;
-                            const img = await compressImage(f, 800);
+                            const img = await compressImage(f, 1400);
                             setNewMachine((m) => ({ ...m, image: img }));
                           }}
                         />

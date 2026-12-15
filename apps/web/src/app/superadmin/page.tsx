@@ -891,7 +891,27 @@ export default function SuperAdminPage() {
                     <option key={g.id} value={g.id}>{g.name}</option>
                   ))}
                 </select>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const r = await saFetch<{ features: any }>(`/features/${selectedGymId}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          planTemplate: gymFeatures.planTemplate || 'Custom',
+                          modules: gymFeatures.modules || {},
+                          limits: gymFeatures.limits || {},
+                        }),
+                      });
+                      setGymFeatures(r.features);
+                      saFetch<{ sites: any[] }>('/websites').then((w) => setSites(w.sites || [])).catch(() => {});
+                      toast({ title: 'Feature controls saved', variant: 'success' });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#D1F568] px-3 py-1.5 text-xs font-semibold text-[#0A1020]"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Save Features</span>
+                  </button>
                   {(['Basic', 'Pro', 'Premium'] as const).map((tpl) => (
                     <button
                       key={tpl}

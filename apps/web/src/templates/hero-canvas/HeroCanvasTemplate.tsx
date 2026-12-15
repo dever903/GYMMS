@@ -274,9 +274,9 @@ export function HeroCanvasTemplate({
   const { theme, hero, about, timings, contact, socialLinks, pages, templateId } = websiteConfig;
   const spec = CANVAS_SPECS[templateId] ?? CANVAS_SPECS['violet-bike'];
   const bgSrc = hero.image || spec.canvasUrl;
-  const phone = contact.phone || gymProfile.phone;
-  const email = contact.email || gymProfile.email;
-  const address = contact.address || gymProfile.address;
+  const phone = contact.phone?.trim() || '';
+  const email = contact.email?.trim() || gymProfile.email;
+  const address = contact.address?.trim() || gymProfile.address;
   const [line1, line2] = splitHeadline(hero.title);
   const visibleNav = NAV.filter((n) => pages[n.key] !== false);
   const layout = hero.layout ?? {};
@@ -657,7 +657,7 @@ export function HeroCanvasTemplate({
           <>
             {/* HERO: Uses shared .container width so hero text, header logo & footer share the exact same left edge */}
             <section className="relative w-full overflow-hidden border-b" style={{ borderColor: 'color-mix(in srgb, var(--site-text) 10%, transparent)', backgroundColor: spec.lightCanvas ? '#F8FAFC' : '#080A0F' }}>
-              <div ref={heroContainerRef} className="container !px-0 relative overflow-hidden" style={{ containerType: 'inline-size' }}>
+              <div ref={heroContainerRef} className="container !px-0 relative overflow-hidden aspect-video" style={{ containerType: 'inline-size' }}>
                 <div
                   onPointerDown={(e) => startDrag('heroImage', e)}
                   onDoubleClick={(e) => {
@@ -665,18 +665,18 @@ export function HeroCanvasTemplate({
                     e.stopPropagation();
                     onDoubleClickArea?.('heroImage');
                   }}
-                  className={`hc-hero-img-wrap relative w-full ${getAnimationClass('heroImage')}`}
+                  className={`hc-hero-img-wrap relative w-full h-full ${getAnimationClass('heroImage')}`}
                   style={getTransformStyle('heroImage')}
                 >
                   {renderResizeHandles('heroImage')}
                   <img
                     src={bgSrc}
                     alt={gymProfile.name}
-                    width={1440}
-                    height={810}
+                    width={1920}
+                    height={1080}
                     fetchPriority="high"
                     decoding="async"
-                    className="pointer-events-none block w-full h-auto select-none"
+                    className="pointer-events-none block w-full h-full object-cover select-none"
                   />
                 </div>
 

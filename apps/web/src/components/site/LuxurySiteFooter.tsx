@@ -138,10 +138,10 @@ export default function LuxurySiteFooter({
   const [copiedField, setCopiedField] = useState<'phone' | 'email' | null>(null);
   const [istClock, setIstClock] = useState(() => getIstStatus(normalizeTimings(timings)));
 
-  const phone = contact.phone?.trim() || DEFAULT_PHONE;
-  const email = contact.email?.trim() || DEFAULT_EMAIL;
-  const address = contact.address?.trim() || DEFAULT_ADDRESS;
-  const mapsUrl = socialLinks.mapsUrl?.trim() || DEFAULT_MAPS_URL;
+  const phone = contact.phone?.trim() || '';
+  const email = contact.email?.trim() || '';
+  const address = contact.address?.trim() || '';
+  const mapsUrl = socialLinks.mapsUrl?.trim() || (address ? `https://maps.google.com/?q=${encodeURIComponent(address)}` : '');
   const normalizedTimings = useMemo(() => normalizeTimings(timings), [timings]);
 
   useEffect(() => {
@@ -248,13 +248,17 @@ export default function LuxurySiteFooter({
       href: socialLinks.youtube?.trim() || 'https://youtube.com',
       icon: Youtube,
     },
-    {
-      name: 'WhatsApp',
-      href:
-        socialLinks.whatsapp?.trim() ||
-        `https://wa.me/${phone.replace(/\D/g, '')}`,
-      icon: MessageCircle,
-    },
+    ...(socialLinks.whatsapp?.trim() || phone
+      ? [
+          {
+            name: 'WhatsApp',
+            href:
+              socialLinks.whatsapp?.trim() ||
+              `https://wa.me/${phone.replace(/\D/g, '')}`,
+            icon: MessageCircle,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -351,14 +355,14 @@ export default function LuxurySiteFooter({
                       <button
                         type="button"
                         onClick={() => onNavigatePage(item.key)}
-                        className="luxury-footer-link min-h-[44px] text-sm font-semibold uppercase tracking-[0.08em] text-[var(--site-text)] hover:text-[var(--site-primary-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
+                        className="luxury-footer-link inline-flex items-center gap-2 min-h-[40px] text-sm font-semibold uppercase tracking-[0.08em] text-[var(--site-text)] hover:text-[var(--site-primary-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
                       >
                         {content}
                       </button>
                     ) : (
                       <Link
                         href={href}
-                        className="luxury-footer-link min-h-[44px] text-sm font-semibold uppercase tracking-[0.08em] text-[var(--site-text)] hover:text-[var(--site-primary-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
+                        className="luxury-footer-link inline-flex items-center gap-2 min-h-[40px] text-sm font-semibold uppercase tracking-[0.08em] text-[var(--site-text)] hover:text-[var(--site-primary-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
                       >
                         {content}
                       </Link>
@@ -377,13 +381,13 @@ export default function LuxurySiteFooter({
             }`}
             style={{ ['--col-delay' as string]: '180ms' }}
           >
-            <div className="flex items-center justify-between gap-2 mb-4">
-              <h4 className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--site-primary-ink)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h4 className="whitespace-nowrap shrink-0 text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--site-primary-ink)]">
                 Timings
               </h4>
               {/* Effect 19: Live Open/Closed badge in Asia/Kolkata */}
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wide border ${
+                className={`inline-flex whitespace-nowrap items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wide border ${
                   istClock.isOpen
                     ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-500'
                     : 'bg-rose-500/15 border-rose-500/35 text-rose-500'
@@ -432,92 +436,99 @@ export default function LuxurySiteFooter({
 
             <div className="space-y-3 text-sm">
               {/* Phone */}
-              <div className="flex items-center justify-between gap-2 group">
-                <a
-                  href={`tel:${phone.replace(/[^\d+]/g, '')}`}
-                  className="flex min-h-[44px] items-center gap-2.5 text-[var(--site-text)] hover:text-[var(--site-primary-ink)] transition-colors min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
-                >
-                  <span className="w-9 h-9 rounded-lg border border-[var(--site-border)] bg-[var(--site-surface)] flex items-center justify-center shrink-0 group-hover:border-[var(--accent)] group-hover:shadow-[0_0_12px_var(--accent-glow)] transition-all">
-                    <Phone className="w-3.5 h-3.5 text-[var(--site-primary-ink)]" />
-                  </span>
-                  <span className="truncate">{phone}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(phone, 'phone')}
-                  aria-label="Copy phone number"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[var(--site-muted)] hover:text-[var(--site-text)] hover:bg-[var(--site-surface)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                >
-                  {copiedField === 'phone' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
+              {phone ? (
+                <div className="flex items-center justify-between gap-2 group">
+                  <a
+                    href={`tel:${phone.replace(/[^\d+]/g, '')}`}
+                    className="flex min-h-[44px] items-center gap-2.5 text-[var(--site-text)] hover:text-[var(--site-primary-ink)] transition-colors min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
+                  >
+                    <span className="w-9 h-9 rounded-lg border border-[var(--site-border)] bg-[var(--site-surface)] flex items-center justify-center shrink-0 group-hover:border-[var(--accent)] group-hover:shadow-[0_0_12px_var(--accent-glow)] transition-all">
+                      <Phone className="w-3.5 h-3.5 text-[var(--site-primary-ink)]" />
+                    </span>
+                    <span className="break-all">{phone}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(phone, 'phone')}
+                    aria-label="Copy phone number"
+                    className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-lg text-[var(--site-muted)] hover:text-[var(--site-text)] hover:bg-[var(--site-surface)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    {copiedField === 'phone' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              ) : null}
 
               {/* Email */}
-              <div className="flex items-center justify-between gap-2 group">
-                <a
-                  href={`mailto:${email}`}
-                  className="flex min-h-[44px] items-center gap-2.5 text-[var(--site-text)] hover:text-[var(--site-primary-ink)] transition-colors min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
-                >
-                  <span className="w-9 h-9 rounded-lg border border-[var(--site-border)] bg-[var(--site-surface)] flex items-center justify-center shrink-0 group-hover:border-[var(--accent)] group-hover:shadow-[0_0_12px_var(--accent-glow)] transition-all">
-                    <Mail className="w-3.5 h-3.5 text-[var(--site-primary-ink)]" />
-                  </span>
-                  <span className="truncate">{email}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(email, 'email')}
-                  aria-label="Copy email address"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[var(--site-muted)] hover:text-[var(--site-text)] hover:bg-[var(--site-surface)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                >
-                  {copiedField === 'email' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
+              {email ? (
+                <div className="flex items-center justify-between gap-2 group">
+                  <a
+                    href={`mailto:${email}`}
+                    className="flex min-h-[44px] items-center gap-2.5 text-[var(--site-text)] hover:text-[var(--site-primary-ink)] transition-colors min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
+                  >
+                    <span className="w-9 h-9 rounded-lg border border-[var(--site-border)] bg-[var(--site-surface)] flex items-center justify-center shrink-0 group-hover:border-[var(--accent)] group-hover:shadow-[0_0_12px_var(--accent-glow)] transition-all">
+                      <Mail className="w-3.5 h-3.5 text-[var(--site-primary-ink)]" />
+                    </span>
+                    <span className="break-all">{email}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(email, 'email')}
+                    aria-label="Copy email address"
+                    className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-lg text-[var(--site-muted)] hover:text-[var(--site-text)] hover:bg-[var(--site-surface)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    {copiedField === 'email' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              ) : null}
 
               {/* Address */}
-              <a
-                href={mapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-h-[44px] items-start gap-2.5 text-[var(--site-muted)] hover:text-[var(--site-text)] transition-colors group pt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
-              >
-                <span className="w-9 h-9 rounded-lg border border-[var(--site-border)] bg-[var(--site-surface)] flex items-center justify-center shrink-0 group-hover:border-[var(--accent)] group-hover:shadow-[0_0_12px_var(--accent-glow)] transition-all">
-                  <MapPin className="w-3.5 h-3.5 text-[var(--site-primary-ink)]" />
-                </span>
-                <span className="leading-relaxed">{address}</span>
-              </a>
+              {address ? (
+                <a
+                  href={mapsUrl || '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-[44px] items-start gap-2.5 text-[var(--site-muted)] hover:text-[var(--site-text)] transition-colors group pt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
+                >
+                  <span className="w-9 h-9 rounded-lg border border-[var(--site-border)] bg-[var(--site-surface)] flex items-center justify-center shrink-0 group-hover:border-[var(--accent)] group-hover:shadow-[0_0_12px_var(--accent-glow)] transition-all">
+                    <MapPin className="w-3.5 h-3.5 text-[var(--site-primary-ink)]" />
+                  </span>
+                  <span className="leading-relaxed">{address}</span>
+                </a>
+              ) : (
+                <p className="text-xs text-[var(--site-muted)]">Add phone, email, and address in Contact &amp; Timings.</p>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Effect 24: Polished Bottom Bar (stacks copyright above credit on mobile) */}
+        {/* Effect 24: Polished Bottom Bar (with Staff / Admin / Trainer Login link) */}
         <div className="relative pt-6 border-t border-[var(--site-border)] flex flex-col sm:flex-row items-center text-center sm:text-left justify-between gap-3 text-sm text-[var(--site-muted)]">
           <span>
             © {currentYear} {displayTitle}. All Rights Reserved.
           </span>
-          <span
-            className="text-[11px] uppercase tracking-[0.2em] text-[var(--site-muted)] transition-opacity duration-700"
-            style={{ opacity: revealed ? 1 : 0, transitionDelay: '360ms' }}
-          >
-            Designed for champions
-          </span>
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--site-border)] bg-[var(--site-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--site-text)] hover:border-[var(--accent)] hover:text-[var(--site-primary-ink)] transition-colors"
+            >
+              <span>Admin / Staff / Trainer Login</span>
+            </Link>
+            <span
+              className="text-[11px] uppercase tracking-[0.2em] text-[var(--site-muted)] transition-opacity duration-700"
+              style={{ opacity: revealed ? 1 : 0, transitionDelay: '360ms' }}
+            >
+              Designed for champions
+            </span>
+          </div>
         </div>
-      </div>
-
-      {/* Effect 16: Giant Outlined Watermark with Scroll Parallax */}
-      <div
-        ref={watermarkRef}
-        aria-hidden="true"
-        className="luxury-watermark select-none pointer-events-none text-center uppercase font-black tracking-[0.08em] leading-none"
-      >
-        {displayTitle}
       </div>
 
       {/* Effect 20: Copied Toast */}

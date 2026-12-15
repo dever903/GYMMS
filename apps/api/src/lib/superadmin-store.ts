@@ -539,6 +539,28 @@ export function updateGymFeatureFlags(
   if (idx >= 0) state.featureFlags[idx] = updated;
   else state.featureFlags.push(updated);
   persist();
+  if (isDbMode()) {
+    void prisma.gymFeatureFlag
+      .upsert({
+        where: { gymId },
+        create: {
+          gymId,
+          planTemplate: updated.planTemplate,
+          modulesJson: updated.modules as any,
+          limitsJson: updated.limits as any,
+          expiresAt: updated.expiresAt ? new Date(updated.expiresAt) : null,
+        },
+        update: {
+          planTemplate: updated.planTemplate,
+          modulesJson: updated.modules as any,
+          limitsJson: updated.limits as any,
+          expiresAt: updated.expiresAt ? new Date(updated.expiresAt) : null,
+        },
+      })
+      .catch((err) => {
+        console.warn('[SuperAdminStore] Failed to persist feature flags:', err instanceof Error ? err.message : err);
+      });
+  }
   return updated;
 }
 

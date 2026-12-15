@@ -212,7 +212,7 @@ router.get(
           customDomain: config.customDomain,
           publishedAt: config.publishedAt,
         },
-        plans: publicPlans,
+        plans: [],
         trainers: publicTrainers,
         machines: publicMachines,
         gallery: publicGallery,

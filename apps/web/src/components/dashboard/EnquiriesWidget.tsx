@@ -215,10 +215,18 @@ export function EnquiriesWidget({
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-[#8996AD] tabular-nums">
-                    {enq.phone} · {enq.source.replace('_', ' ')}
-                    {enq.interestedPlan ? ` · ${enq.interestedPlan}` : ''}
+                    {enq.phone}
+                    {enq.email ? ` · ${enq.email}` : ''}
+                    {' · '}
+                    {enq.source.replace('_', ' ')}
+                    {enq.interestedPlan
+                      ? ` · ${plans.find((p) => p.id === enq.interestedPlan)?.name ?? enq.interestedPlan}`
+                      : ''}
                     {enq.followUpDate ? ` · Follow-up ${formatDate(enq.followUpDate)}` : ''}
                   </p>
+                  {enq.notes && (
+                    <p className="mt-1 text-xs text-[#CDB4DB]/80">{enq.notes}</p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
