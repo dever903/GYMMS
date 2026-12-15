@@ -159,6 +159,7 @@ export default function BillingPage() {
   // Accept manual payment form (existing or new member)
   const [acceptMode, setAcceptMode] = useState<'existing' | 'new'>('existing');
   const [acceptMemberId, setAcceptMemberId] = useState('');
+  const [acceptMemberCode, setAcceptMemberCode] = useState('');
   const [acceptInvoiceId, setAcceptInvoiceId] = useState('');
   const [acceptFullName, setAcceptFullName] = useState('');
   const [acceptPhone, setAcceptPhone] = useState('');
@@ -345,6 +346,10 @@ export default function BillingPage() {
       toast({ title: 'Select an existing member first', variant: 'error' });
       return;
     }
+    if (!acceptMemberCode.trim()) {
+      toast({ title: 'Gym ID / Member ID is required', variant: 'error' });
+      return;
+    }
     if (!acceptInvoiceId && !acceptPlanId) {
       toast({ title: 'Please select a membership plan', variant: 'error' });
       return;
@@ -361,6 +366,7 @@ export default function BillingPage() {
         body: JSON.stringify({
           mode: acceptMode,
           memberId: acceptMode === 'existing' ? acceptMemberId : undefined,
+          memberCode: acceptMemberCode.trim(),
           invoiceId: acceptMode === 'existing' && acceptInvoiceId ? acceptInvoiceId : undefined,
           fullName: acceptMode === 'new' ? acceptFullName.trim() : undefined,
           phone: acceptMode === 'new' ? acceptPhone.trim() : undefined,
@@ -384,6 +390,7 @@ export default function BillingPage() {
       toast({ title: 'Payment accepted & recorded', variant: 'success' });
       setAcceptOpen(false);
       setAcceptMemberId('');
+      setAcceptMemberCode('');
       setAcceptInvoiceId('');
       setAcceptFullName('');
       setAcceptPhone('');
@@ -836,9 +843,24 @@ export default function BillingPage() {
                   value={acceptMemberId}
                   onChange={(id) => {
                     setAcceptMemberId(id);
+                    const matched = members.find((m) => m.id === id);
+                    setAcceptMemberCode(matched?.memberCode || '');
                     setAcceptInvoiceId('');
                   }}
                   placeholder="Search member..."
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#8996AD] mb-1">
+                  Gym ID / Member ID *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={acceptMemberCode}
+                  onChange={(e) => setAcceptMemberCode(e.target.value)}
+                  placeholder="e.g. GYM-0001"
+                  className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
                 />
               </div>
               {acceptMemberId &&
@@ -1004,6 +1026,19 @@ export default function BillingPage() {
                 )}
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-[#8996AD] mb-1">
+                  Gym ID / Member ID *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={acceptMemberCode}
+                  onChange={(e) => setAcceptMemberCode(e.target.value)}
+                  placeholder="e.g. GYM-0001"
+                  className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
+                />
+              </div>
               <div>
                 <label className="block text-xs font-medium text-[#8996AD] mb-1">
                   Full name *

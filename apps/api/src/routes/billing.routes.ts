@@ -41,6 +41,7 @@ const recordPaymentSchema = z.object({
 const acceptPaymentSchema = z.object({
   mode: z.enum(['existing', 'new']).default('existing'),
   memberId: z.string().optional(),
+  memberCode: z.string().trim().min(1).max(40).optional(),
   invoiceId: z.string().optional(),
   fullName: z.string().min(2).max(120).optional(),
   phone: z.string().min(6).max(20).optional(),
@@ -725,7 +726,8 @@ router.post(
         if (!mainBranch) {
           throw new AppError(400, 'BRANCH_REQUIRED', 'No branch configured for this gym');
         }
-        const memberCode = `GYM-${String(gymMembers.length + 1).padStart(4, '0')}`;
+        const memberCode =
+          body.memberCode?.trim() || `GYM-${String(gymMembers.length + 1).padStart(4, '0')}`;
         member = await tx.member.create({
           data: {
             gymId,

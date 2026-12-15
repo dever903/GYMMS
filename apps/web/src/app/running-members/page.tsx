@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, Pencil, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { Calendar, Pencil, RefreshCw, CheckCircle2, Download } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { Avatar } from '@/components/ui/Avatar';
 import { Modal } from '@/components/ui/Modal';
@@ -116,14 +116,49 @@ export default function RunningMembersPage() {
       title="Currently running"
       subtitle="Active paid memberships with plan start and end dates"
       actions={
-        <button
-          type="button"
-          onClick={() => loadData()}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const rows = filtered.map((m) => [
+                m.memberCode,
+                m.fullName,
+                m.phone,
+                m.planName,
+                formatDate(m.startDate),
+                formatDate(m.endDate),
+                String(m.daysLeft),
+                String(m.paidAmount),
+                String(m.dueAmount),
+              ]);
+              const csv = [
+                ['Member ID', 'Name', 'Phone', 'Plan', 'Start Date', 'End Date', 'Days Left', 'Paid', 'Due'],
+                ...rows,
+              ]
+                .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+                .join('\n');
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `currently-running-${new Date().toISOString().slice(0, 10)}.csv`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Download CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => loadData()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Refresh</span>
+          </button>
+        </div>
       }
     >
       <div className="space-y-4">

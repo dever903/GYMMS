@@ -26,7 +26,7 @@ export default function EnquiriesPage() {
       const q = statusFilter ? `?status=${statusFilter}` : '';
       const [enqRes, planRes] = await Promise.all([
         apiFetch<{ enquiries: EnquiryItem[] }>(`/dashboard/enquiries${q}`),
-        apiFetch<{ plans: PlanOption[] }>('/plans?isActive=true'),
+        apiFetch<{ plans: PlanOption[] }>('/plans?isActive=true').catch(() => ({ plans: [] as PlanOption[] })),
       ]);
       setEnquiries(enqRes.enquiries || []);
       setPlans(planRes.plans || []);

@@ -398,6 +398,7 @@ router.get(
         const active = c.latestMembership;
         const totalPaid = m.invoices.reduce((s, i) => s + Number(i.paidAmount || 0), 0);
         const totalDue = m.invoices.reduce((s, i) => s + Number(i.dueAmount || 0), 0);
+        if (totalDue > 0) return null;
         return {
           id: m.id,
           membershipId: active.id,

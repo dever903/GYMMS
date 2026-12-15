@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { Phone, MessageCircle, RefreshCw, IndianRupee, Clock } from 'lucide-react';
+import { Phone, MessageCircle, RefreshCw, IndianRupee, Clock, Download } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { Avatar } from '@/components/ui/Avatar';
 import { PhotoPreviewModal } from '@/components/ui/PhotoPreviewModal';
@@ -62,7 +62,7 @@ export default function ExpiredMembersPage() {
           gymName: string;
           whatsappReminderTemplate: string;
         }>('/members/expired-priority'),
-        apiFetch<{ plans: PlanOption[] }>('/plans?isActive=true'),
+        apiFetch<{ plans: PlanOption[] }>('/plans?isActive=true').catch(() => ({ plans: [] as PlanOption[] })),
       ]);
       const list = expRes.members || [];
       return {
@@ -152,14 +152,48 @@ export default function ExpiredMembersPage() {
       title="Expired members"
       subtitle="Priority-sorted from most days expired at top until renewed or paid"
       actions={
-        <button
-          type="button"
-          onClick={() => loadData()}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const rows = filtered.map((m: ExpiredMemberRow) => [
+                m.memberCode,
+                m.fullName,
+                hidePhone ? '' : m.rawPhone || m.phone,
+                m.planName,
+                m.endDate ? formatDate(m.endDate) : '',
+                m.isLongInactive ? '20+ days inactive' : m.daysExpired === 0 && m.pendingDue > 0 ? 'Fee due' : `${m.daysExpired} days ago`,
+                String(m.paidAmount ?? 0),
+                String(m.isLongInactive ? (m.inactiveDueAmount ?? 0) : m.pendingDue),
+              ]);
+              const csv = [
+                ['Member ID', 'Name', 'Phone', 'Plan', 'Expiry Date', 'Status', 'Paid', 'Pending Due'],
+                ...rows,
+              ]
+                .map((r) => r.map((v: string) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+                .join('\n');
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `expired-members-${new Date().toISOString().slice(0, 10)}.csv`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Download CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => loadData()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Refresh</span>
+          </button>
+        </div>
       }
     >
       <div className="space-y-4">
@@ -340,7 +374,23 @@ export default function ExpiredMembersPage() {
                               </a>
                             </>
                           )}
-                          {canRenew && (
+                          {(m.pendingDue > 0 || (m.inactiveDueAmount ?? 0) > 0) && canCollect && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollectTarget({
+                                  id: m.id,
+                                  fullName: m.fullName,
+                                  dueAmount: m.isLongInactive ? (m.inactiveDueAmount ?? 0) : m.pendingDue,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#D1F568] px-2.5 py-1 text-xs font-semibold text-[#0A1020]"
+                            >
+                              <IndianRupee className="h-3 w-3" />
+                              <span>Pay Due</span>
+                            </button>
+                          )}
+                          {(canRenew || canCollect) && (
                             <button
                               type="button"
                               onClick={() =>
