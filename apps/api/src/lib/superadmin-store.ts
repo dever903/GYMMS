@@ -430,13 +430,35 @@ export function listSuperAdminAuditLogs() {
 
 export function getOrCreateGymCodeEntry(gymId: string, existingPlain?: string | null, actorUserId = 'system'): GymCodeEntry {
   const existing = state.gymCodes.find((g) => g.gymId === gymId);
-  if (existing) return existing;
+  if (existing) {
+    if (existingPlain && /^\d{6}$/.test(existingPlain)) {
+      const currentPlain = (() => {
+        try { return decryptGymCode(existing.encryptedCode); } catch { return null; }
+      })();
+      if (currentPlain === existingPlain) return existing;
+      existing.encryptedCode = encryptGymCode(existingPlain);
+      existing.codeHmac = blindIndexGymCode(existingPlain);
+      persist();
+      if (isDbMode()) {
+        void prisma.gymCodeRecord
+          .upsert({
+            where: { gymId },
+            create: { gymId, encryptedCode: existing.encryptedCode, codeHmac: existing.codeHmac },
+            update: { encryptedCode: existing.encryptedCode, codeHmac: existing.codeHmac },
+          })
+          .catch(() => {});
+      }
+    }
+    return existing;
+  }
 
   let code = existingPlain && /^\d{6}$/.test(existingPlain) ? existingPlain : String(crypto.randomInt(100000, 1000000));
   let hmac = blindIndexGymCode(code);
-  while (state.gymCodes.some((g) => g.codeHmac === hmac)) {
-    code = String(crypto.randomInt(100000, 1000000));
-    hmac = blindIndexGymCode(code);
+  if (!(existingPlain && /^\d{6}$/.test(existingPlain))) {
+    while (state.gymCodes.some((g) => g.codeHmac === hmac)) {
+      code = String(crypto.randomInt(100000, 1000000));
+      hmac = blindIndexGymCode(code);
+    }
   }
   const entry: GymCodeEntry = {
     gymId,
@@ -447,6 +469,15 @@ export function getOrCreateGymCodeEntry(gymId: string, existingPlain?: string | 
   };
   state.gymCodes.push(entry);
   persist();
+  if (isDbMode()) {
+    void prisma.gymCodeRecord
+      .upsert({
+        where: { gymId },
+        create: { gymId, encryptedCode: entry.encryptedCode, codeHmac: entry.codeHmac },
+        update: { encryptedCode: entry.encryptedCode, codeHmac: entry.codeHmac },
+      })
+      .catch(() => {});
+  }
   return entry;
 }
 

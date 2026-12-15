@@ -89,6 +89,7 @@ router.get(
         city: true,
         status: true,
         gymCode: true,
+        logoUrl: true,
       },
     });
 
@@ -189,7 +190,7 @@ router.get(
         gymProfile: {
           name: config.branding.displayName || gym.name,
           slug: gym.slug,
-          logo: config.branding.logo || ext.logoUrl || null,
+          logo: config.branding.logo || gym.logoUrl || ext.logoUrl || null,
           favicon: config.branding.favicon || null,
           tagline: config.branding.tagline || '',
           address: config.contact.address || gym.address || '',

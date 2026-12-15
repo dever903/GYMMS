@@ -22,6 +22,7 @@ import {
   updateExtendedSettings,
 } from '../lib/luxury-store';
 import { prisma } from '../lib/prisma';
+import { uploadBase64ToCloudinary } from '../utils/cloudinary';
 import { requireAuth, requireModulePermission, requirePermission, requireRole, requireTenant } from '../middleware/auth';
 import { AppError, asyncHandler } from '../utils/errors';
 import {
@@ -1044,7 +1045,7 @@ router.get(
     if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
     const gym = await prisma.gym.findUnique({
       where: { id: gymId },
-      select: { name: true, phone: true, email: true, address: true, gstNumber: true },
+      select: { name: true, phone: true, email: true, address: true, gstNumber: true, logoUrl: true, brandTitle: true, gymCode: true },
     });
     const ext = getExtendedSettings(gymId) as ReturnType<typeof getExtendedSettings> & {
       brandTitle?: string;
@@ -1056,9 +1057,9 @@ router.get(
         settings: getGymSettings(gymId),
         extendedSettings: ext,
         gymProfile: {
-          ...(gym ?? { name: 'IronPulse Fitness', phone: null, email: null, address: null, gstNumber: null }),
-          brandTitle: ext.brandTitle || 'GYM OS',
-          logoUrl: ext.logoUrl ?? null,
+          ...(gym ?? { name: 'IronPulse Fitness', phone: null, email: null, address: null, gstNumber: null, logoUrl: null, brandTitle: null, gymCode: null }),
+          brandTitle: gym?.brandTitle || ext.brandTitle || 'GYM OS',
+          logoUrl: gym?.logoUrl ?? ext.logoUrl ?? null,
         },
       },
     });
@@ -1075,6 +1076,14 @@ router.put(
     if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
 
     const body = settingsUpdateSchema.parse(req.body);
+    let resolvedLogoUrl = body.gymProfile?.logoUrl;
+    if (resolvedLogoUrl && resolvedLogoUrl.startsWith('data:image/')) {
+      const gymCodeRow = await prisma.gym.findUnique({ where: { id: gymId }, select: { gymCode: true } });
+      resolvedLogoUrl = await uploadBase64ToCloudinary(
+        resolvedLogoUrl,
+        `gyms/${gymCodeRow?.gymCode || gymId}/branding`
+      );
+    }
     if (body.gymProfile) {
       await prisma.gym.update({
         where: { id: gymId },
@@ -1084,6 +1093,8 @@ router.put(
           ...(body.gymProfile.email !== undefined ? { email: body.gymProfile.email || null } : {}),
           ...(body.gymProfile.address !== undefined ? { address: body.gymProfile.address } : {}),
           ...(body.gymProfile.gstNumber !== undefined ? { gstNumber: body.gymProfile.gstNumber } : {}),
+          ...(body.gymProfile.brandTitle !== undefined ? { brandTitle: body.gymProfile.brandTitle || null } : {}),
+          ...(resolvedLogoUrl !== undefined ? { logoUrl: resolvedLogoUrl || null } : {}),
         },
       });
     }
@@ -1091,13 +1102,13 @@ router.put(
     const extendedSettings = updateExtendedSettings(gymId, {
       ...extPatch,
       ...(gymProfile?.brandTitle !== undefined ? { brandTitle: gymProfile.brandTitle } : {}),
-      ...(gymProfile?.logoUrl !== undefined ? { logoUrl: gymProfile.logoUrl } : {}),
+      ...(resolvedLogoUrl !== undefined ? { logoUrl: resolvedLogoUrl } : {}),
       ownerDigestEmail: extPatch.ownerDigestEmail === '' ? null : extPatch.ownerDigestEmail,
     } as any) as ReturnType<typeof getExtendedSettings> & { brandTitle?: string; logoUrl?: string | null };
     const settings = getGymSettings(gymId);
     const gym = await prisma.gym.findUnique({
       where: { id: gymId },
-      select: { name: true, phone: true, email: true, address: true, gstNumber: true },
+      select: { name: true, phone: true, email: true, address: true, gstNumber: true, logoUrl: true, brandTitle: true, gymCode: true },
     });
     res.json({
       success: true,
@@ -1105,9 +1116,9 @@ router.put(
         settings,
         extendedSettings,
         gymProfile: {
-          ...(gym ?? { name: 'IronPulse Fitness', phone: null, email: null, address: null, gstNumber: null }),
-          brandTitle: extendedSettings.brandTitle || 'GYM OS',
-          logoUrl: extendedSettings.logoUrl ?? null,
+          ...(gym ?? { name: 'IronPulse Fitness', phone: null, email: null, address: null, gstNumber: null, logoUrl: null, brandTitle: null, gymCode: null }),
+          brandTitle: gym?.brandTitle || extendedSettings.brandTitle || 'GYM OS',
+          logoUrl: gym?.logoUrl ?? extendedSettings.logoUrl ?? null,
         },
       },
     });

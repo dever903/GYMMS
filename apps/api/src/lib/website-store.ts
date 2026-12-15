@@ -1,11 +1,16 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { prisma } from './prisma';
 
 const WEBSITE_STATE_FILE = path.resolve(process.cwd(), '.dev-website-state.json');
 
 function isPersistEnabled(): boolean {
   return !process.env.VITEST && process.env.DEV_IN_MEMORY_DB === 'true';
+}
+
+function isDbMode(): boolean {
+  return !process.env.VITEST && process.env.DEV_IN_MEMORY_DB !== 'true';
 }
 
 export interface WebsiteTheme {
@@ -288,6 +293,171 @@ function hydrate(): void {
 
 hydrate();
 
+function syncConfigToDb(rec: GymWebsiteConfigRecord): void {
+  if (!isDbMode()) return;
+  const draftPayload = {
+    ...(rec.draftConfig ?? {}),
+    _meta: {
+      editUnlockedAfterPublish: Boolean(rec.editUnlockedAfterPublish),
+      domainVerified: Boolean(rec.domainVerified),
+      gymCode: rec.gymCode ?? null,
+    },
+  };
+  void prisma.gymWebsiteConfig
+    .upsert({
+      where: { gymId: rec.gymId },
+      create: {
+        gymId: rec.gymId,
+        templateId: rec.templateId,
+        customDomain: rec.customDomain,
+        theme: rec.theme as any,
+        pages: rec.pages as any,
+        homeSections: rec.homeSections as any,
+        hero: rec.hero as any,
+        about: rec.about as any,
+        testimonials: rec.testimonials as any,
+        galleryItems: rec.galleryItems as any,
+        timings: rec.timings as any,
+        socialLinks: rec.socialLinks as any,
+        contact: rec.contact as any,
+        branding: rec.branding as any,
+        seo: rec.seo as any,
+        isPublished: rec.isPublished,
+        draftConfig: draftPayload as any,
+        publishedAt: rec.publishedAt ? new Date(rec.publishedAt) : null,
+      },
+      update: {
+        templateId: rec.templateId,
+        customDomain: rec.customDomain,
+        theme: rec.theme as any,
+        pages: rec.pages as any,
+        homeSections: rec.homeSections as any,
+        hero: rec.hero as any,
+        about: rec.about as any,
+        testimonials: rec.testimonials as any,
+        galleryItems: rec.galleryItems as any,
+        timings: rec.timings as any,
+        socialLinks: rec.socialLinks as any,
+        contact: rec.contact as any,
+        branding: rec.branding as any,
+        seo: rec.seo as any,
+        isPublished: rec.isPublished,
+        draftConfig: draftPayload as any,
+        publishedAt: rec.publishedAt ? new Date(rec.publishedAt) : null,
+      },
+    })
+    .catch((err) => {
+      console.warn('[WebsiteStore] Failed to persist config to DB:', err instanceof Error ? err.message : err);
+    });
+}
+
+function syncMachineToDb(m: GymMachineRecord): void {
+  if (!isDbMode()) return;
+  void prisma.gymMachine
+    .upsert({
+      where: { id: m.id },
+      create: {
+        id: m.id,
+        gymId: m.gymId,
+        name: m.name,
+        category: m.category,
+        muscleGroup: m.muscleGroup,
+        description: m.description,
+        image: m.image || null,
+        sortOrder: m.order,
+        isActive: m.isActive,
+      },
+      update: {
+        name: m.name,
+        category: m.category,
+        muscleGroup: m.muscleGroup,
+        description: m.description,
+        image: m.image || null,
+        sortOrder: m.order,
+        isActive: m.isActive,
+      },
+    })
+    .catch((err) => {
+      console.warn('[WebsiteStore] Failed to persist machine to DB:', err instanceof Error ? err.message : err);
+    });
+}
+
+export async function hydrateWebsiteStoreFromDb(): Promise<void> {
+  if (!isDbMode()) return;
+  try {
+    const [configs, machines, gyms] = await Promise.all([
+      prisma.gymWebsiteConfig.findMany(),
+      prisma.gymMachine.findMany({ orderBy: { sortOrder: 'asc' } }),
+      prisma.gym.findMany({ select: { id: true, name: true, gymCode: true } }),
+    ]);
+    const gymMap = new Map(gyms.map((g) => [g.id, g]));
+
+    if (configs.length > 0) {
+      state.configs = configs.map((c) => {
+        const g = gymMap.get(c.gymId);
+        const defaults = createDefaultWebsiteContent(g?.name);
+        const rawDraft = (c.draftConfig as any) || {};
+        const meta = rawDraft._meta || {};
+        const { _meta, ...cleanDraft } = rawDraft;
+        const draftConfig: WebsiteContentConfig = {
+          ...defaults,
+          ...cleanDraft,
+        };
+        return {
+          gymId: c.gymId,
+          gymCode: g?.gymCode ?? meta.gymCode ?? null,
+          templateId: c.templateId || defaults.templateId,
+          theme: (c.theme as any) || defaults.theme,
+          pages: (c.pages as any) || defaults.pages,
+          homeSections: (c.homeSections as any) || defaults.homeSections,
+          hero: (c.hero as any) || defaults.hero,
+          about: (c.about as any) || defaults.about,
+          testimonials: (c.testimonials as any) || defaults.testimonials,
+          galleryItems: (c.galleryItems as any) || defaults.galleryItems,
+          timings: (c.timings as any) || defaults.timings,
+          socialLinks: (c.socialLinks as any) || defaults.socialLinks,
+          contact: (c.contact as any) || defaults.contact,
+          branding: (c.branding as any) || defaults.branding,
+          seo: (c.seo as any) || defaults.seo,
+          hiddenTrainerIds: draftConfig.hiddenTrainerIds ?? [],
+          trainerOrder: draftConfig.trainerOrder ?? [],
+          hiddenPlanIds: draftConfig.hiddenPlanIds ?? [],
+          featuredPlanIds: draftConfig.featuredPlanIds ?? [],
+          planOrder: draftConfig.planOrder ?? [],
+          machineCategories: draftConfig.machineCategories ?? defaults.machineCategories,
+          machineParts: draftConfig.machineParts ?? defaults.machineParts,
+          customDomain: c.customDomain ?? null,
+          domainVerified: Boolean(meta.domainVerified),
+          isPublished: c.isPublished,
+          editUnlockedAfterPublish: Boolean(meta.editUnlockedAfterPublish),
+          draftConfig,
+          publishedAt: c.publishedAt ? c.publishedAt.toISOString() : null,
+          updatedAt: c.updatedAt.toISOString(),
+        };
+      });
+    }
+
+    if (machines.length > 0) {
+      state.machines = machines.map((m) => ({
+        id: m.id,
+        gymId: m.gymId,
+        gymCode: gymMap.get(m.gymId)?.gymCode ?? null,
+        name: m.name,
+        category: m.category,
+        muscleGroup: m.muscleGroup,
+        description: m.description,
+        image: m.image ?? '',
+        order: m.sortOrder,
+        isActive: m.isActive,
+        createdAt: m.createdAt.toISOString(),
+        updatedAt: m.updatedAt.toISOString(),
+      }));
+    }
+  } catch (err) {
+    console.warn('[WebsiteStore] DB hydration skipped/failed:', err instanceof Error ? err.message : err);
+  }
+}
+
 export function getOrCreateWebsiteConfig(
   gymId: string,
   gymName?: string,
@@ -310,6 +480,7 @@ export function getOrCreateWebsiteConfig(
     };
     state.configs.push(existing);
     persist();
+    syncConfigToDb(existing);
   } else if (!existing.gymCode && gymCode) {
     // Bind lifetime 6-digit gym code once assigned; never overwrite once locked
     existing.gymCode = gymCode;
@@ -381,6 +552,7 @@ export function saveWebsiteDraft(
   }
   rec.updatedAt = new Date().toISOString();
   persist();
+  syncConfigToDb(rec);
   return rec;
 }
 
@@ -401,6 +573,7 @@ export function publishWebsiteConfig(
   rec.publishedAt = new Date().toISOString();
   rec.updatedAt = new Date().toISOString();
   persist();
+  syncConfigToDb(rec);
   return rec;
 }
 
@@ -430,6 +603,7 @@ export function revertWebsiteDraft(gymId: string, gymName?: string): GymWebsiteC
   };
   rec.updatedAt = new Date().toISOString();
   persist();
+  syncConfigToDb(rec);
   return rec;
 }
 
@@ -446,6 +620,7 @@ export function setWebsiteEditUnlocked(
   rec.editUnlockedAfterPublish = unlocked;
   rec.updatedAt = new Date().toISOString();
   persist();
+  syncConfigToDb(rec);
   return rec;
 }
 
@@ -454,6 +629,7 @@ export function markCustomDomainVerified(gymId: string, verified: boolean): GymW
   rec.domainVerified = verified;
   rec.updatedAt = new Date().toISOString();
   persist();
+  syncConfigToDb(rec);
   return rec;
 }
 
@@ -528,6 +704,7 @@ export function createMachine(
   };
   state.machines.push(rec);
   persist();
+  syncMachineToDb(rec);
   return rec;
 }
 
@@ -544,6 +721,7 @@ export function updateMachine(
     updatedAt: new Date().toISOString(),
   };
   persist();
+  syncMachineToDb(state.machines[idx]);
   return state.machines[idx];
 }
 
@@ -552,6 +730,9 @@ export function deleteMachine(gymId: string, machineId: string): boolean {
   state.machines = state.machines.filter((m) => !(m.id === machineId && m.gymId === gymId));
   if (state.machines.length !== before) {
     persist();
+    if (isDbMode()) {
+      void prisma.gymMachine.deleteMany({ where: { id: machineId, gymId } }).catch(() => {});
+    }
     return true;
   }
   return false;
@@ -566,6 +747,9 @@ export function reorderMachines(gymId: string, orderedIds: string[]): GymMachine
     }
   }
   persist();
+  for (const m of state.machines) {
+    if (m.gymId === gymId) syncMachineToDb(m);
+  }
   return listMachines(gymId);
 }
 

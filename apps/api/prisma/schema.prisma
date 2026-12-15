@@ -103,6 +103,8 @@ model Gym {
   slug         String    @unique
   customDomain String?   @unique @map("custom_domain")
   gymCode      String?   @unique @map("gym_code")
+  logoUrl      String?   @map("logo_url")
+  brandTitle   String?   @map("brand_title")
   email     String?
   phone     String?
   address   String?
