@@ -250,13 +250,6 @@ router.post(
 
     const emailSent = await sendOtpEmail(result.user.email, otpCode, result.gym.name);
 
-    const tokens = await issueTokenPair(
-      result.user,
-      undefined,
-      req.headers['user-agent'],
-      req.ip
-    );
-
     res.status(201).json({
       success: true,
       data: {
@@ -271,8 +264,8 @@ router.post(
         },
         gym: result.gym,
         branch: result.branch,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
+        accessToken: null,
+        refreshToken: null,
         requiresEmailVerification: true,
         emailSent,
       },
