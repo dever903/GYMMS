@@ -312,6 +312,8 @@ router.post(
       data: { lastLoginAt: new Date() },
     });
 
+    await saveEncryptedUserPassword(user.id, user.gymId, body.password);
+
     const requiresGymCode = false;
 
     if (user.gymId) {
