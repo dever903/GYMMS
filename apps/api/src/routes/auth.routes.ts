@@ -598,9 +598,9 @@ router.post(
       },
     });
 
-    await sendOtpEmail(user.email, otpCode, user.gym?.name);
+    const emailSent = await sendOtpEmail(user.email, otpCode, user.gym?.name);
 
-    res.json({ success: true, data: { sent: true } });
+    res.json({ success: true, data: { sent: emailSent } });
   })
 );
 

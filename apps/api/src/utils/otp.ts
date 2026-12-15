@@ -104,8 +104,15 @@ export async function sendTransactionalEmail(options: TransactionalEmailOptions)
       });
       return true;
     } catch (err) {
-      console.warn('[TransactionalEmail] Brevo network error:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[TransactionalEmail] Brevo network error:', msg);
       console.info(`[TransactionalEmail Fallback] To: ${options.to} | Subject: ${options.subject}\n${options.text}`);
+      recordProblem({
+        severity: 'high',
+        category: 'email',
+        title: 'Brevo network error',
+        details: `Recipient: ${options.to} | Sender: ${pureFrom} | Error: ${msg.slice(0, 220)}`,
+      });
       return false;
     }
   }
@@ -144,6 +151,14 @@ export async function sendTransactionalEmail(options: TransactionalEmailOptions)
 
   // Dev/test fallback when SMTP/Brevo is not configured
   console.info(`[TransactionalEmail] To: ${options.to} | Subject: ${options.subject}\n${options.text}`);
+  if (env.NODE_ENV === 'production') {
+    recordProblem({
+      severity: 'high',
+      category: 'email',
+      title: 'Email/OTP provider not configured',
+      details: `BREVO_API_KEY / SMTP missing on server; could not send OTP to ${options.to}.`,
+    });
+  }
   return false;
 }
 

@@ -519,6 +519,23 @@ export function recordMailLog(input: Omit<MailLogRecord, 'id' | 'sentAt'>): Mail
   };
   state.mailLogs.unshift(rec);
   persist();
+  if (isDbMode()) {
+    void prisma.mailLog
+      .create({
+        data: {
+          id: rec.id,
+          gymId: rec.gymId,
+          recipient: rec.recipient,
+          subject: rec.subject,
+          type: rec.type,
+          status: rec.status,
+          providerMessageId: rec.providerMessageId,
+          errorReason: rec.errorReason,
+          sentAt: new Date(rec.sentAt),
+        },
+      })
+      .catch(() => {});
+  }
   return rec;
 }
 
