@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { addIstDays, getIstDayBounds } from '../utils/ist-date';
 import { createExpense, getGymSettings, updateGymSettings } from './dashboard-store';
+import { prisma } from './prisma';
 
 const DEV_STATE_FILE = path.resolve(process.cwd(), '.dev-state.json');
 
@@ -14,32 +15,132 @@ function isDevPersistEnabled(): boolean {
   );
 }
 
-export function persistDevLuxuryState(): void {
-  if (!isDevPersistEnabled()) return;
-  try {
-    const payload = {
-      securityCodes: Array.from(securityCodeMap.entries()).map(([k, v]) => [
-        k,
-        {
-          ...v,
-          trustedDevices: Array.from(v.trustedDevices),
-        },
-      ]),
-      extendedSettings: Array.from(extendedSettingsMap.entries()),
-      staffRecords: staffRecords.map((s) => ({
+function isDbMode(): boolean {
+  return !process.env.VITEST && process.env.DEV_IN_MEMORY_DB !== 'true';
+}
+
+let dbLuxuryPersistTimer: NodeJS.Timeout | null = null;
+
+function buildLuxuryPayload() {
+  return {
+    securityCodes: Array.from(securityCodeMap.entries()).map(([k, v]) => [
+      k,
+      {
+        ...v,
+        trustedDevices: Array.from(v.trustedDevices),
+      },
+    ]),
+    extendedSettings: Array.from(extendedSettingsMap.entries()),
+    staffRecords: staffRecords.map((s) => ({
+      ...s,
+      createdAt: s.createdAt.toISOString(),
+      updatedAt: s.updatedAt.toISOString(),
+    })),
+    spendCategories,
+    spendEntries,
+    activityLogs: activityLogs.slice(0, 500),
+    recycleBin,
+    memberOverrides: Array.from(memberOverrideMap.entries()),
+  };
+}
+
+function applyLuxuryPayload(raw: any): void {
+  if (!raw || typeof raw !== 'object') return;
+  if (Array.isArray(raw?.securityCodes)) {
+    for (const [k, v] of raw.securityCodes) {
+      securityCodeMap.set(k, {
+        ...v,
+        generatedAt: v.generatedAt ? new Date(v.generatedAt) : null,
+        trustedDevices: new Set(Array.isArray(v.trustedDevices) ? v.trustedDevices : []),
+      });
+    }
+  }
+  if (Array.isArray(raw?.extendedSettings)) {
+    for (const [k, v] of raw.extendedSettings) {
+      extendedSettingsMap.set(k, {
+        ...v,
+        updatedAt: v.updatedAt ? new Date(v.updatedAt) : new Date(),
+      });
+    }
+  }
+  if (Array.isArray(raw?.staffRecords)) {
+    for (const s of raw.staffRecords) {
+      const hydrated: StaffAccessRecord = {
         ...s,
-        createdAt: s.createdAt.toISOString(),
-        updatedAt: s.updatedAt.toISOString(),
-      })),
-      spendCategories,
-      spendEntries,
-      activityLogs: activityLogs.slice(0, 500),
-      recycleBin,
-      memberOverrides: Array.from(memberOverrideMap.entries()),
-    };
-    fs.writeFileSync(DEV_STATE_FILE, JSON.stringify(payload), 'utf8');
-  } catch {
-    // Ignore dev-state write errors
+        createdAt: s.createdAt ? new Date(s.createdAt) : new Date(),
+        updatedAt: s.updatedAt ? new Date(s.updatedAt) : new Date(),
+      };
+      const idx = staffRecords.findIndex((existing) => existing.id === hydrated.id || existing.userId === hydrated.userId);
+      if (idx >= 0) {
+        staffRecords[idx] = hydrated;
+      } else {
+        staffRecords.push(hydrated);
+      }
+    }
+  }
+  if (Array.isArray(raw?.spendCategories)) {
+    spendCategories.length = 0;
+    for (const c of raw.spendCategories) {
+      spendCategories.push({ ...c, createdAt: c.createdAt ? new Date(c.createdAt) : new Date() });
+    }
+  }
+  if (Array.isArray(raw?.spendEntries)) {
+    spendEntries.length = 0;
+    for (const e of raw.spendEntries) {
+      spendEntries.push({
+        ...e,
+        date: e.date ? new Date(e.date) : new Date(),
+        createdAt: e.createdAt ? new Date(e.createdAt) : new Date(),
+      });
+    }
+  }
+  if (Array.isArray(raw?.activityLogs)) {
+    activityLogs.length = 0;
+    for (const a of raw.activityLogs) {
+      activityLogs.push({ ...a, createdAt: a.createdAt ? new Date(a.createdAt) : new Date() });
+    }
+  }
+  if (Array.isArray(raw?.recycleBin)) {
+    recycleBin.length = 0;
+    for (const r of raw.recycleBin) {
+      recycleBin.push({
+        ...r,
+        deletedAt: r.deletedAt ? new Date(r.deletedAt) : new Date(),
+        expiresAt: r.expiresAt ? new Date(r.expiresAt) : new Date(),
+      });
+    }
+  }
+  if (Array.isArray(raw?.memberOverrides)) {
+    memberOverrideMap.clear();
+    for (const [k, v] of raw.memberOverrides) {
+      memberOverrideMap.set(k, {
+        ...v,
+        updatedAt: v.updatedAt ? new Date(v.updatedAt) : null,
+      });
+    }
+  }
+}
+
+export function persistDevLuxuryState(): void {
+  if (isDevPersistEnabled()) {
+    try {
+      fs.writeFileSync(DEV_STATE_FILE, JSON.stringify(buildLuxuryPayload()), 'utf8');
+    } catch {
+      // Ignore dev-state write errors
+    }
+  }
+  if (isDbMode()) {
+    if (dbLuxuryPersistTimer) clearTimeout(dbLuxuryPersistTimer);
+    dbLuxuryPersistTimer = setTimeout(() => {
+      const payload = JSON.parse(JSON.stringify(buildLuxuryPayload()));
+      void prisma.systemSettingsStore
+        .upsert({
+          where: { key: 'store:luxury' },
+          create: { key: 'store:luxury', valueJson: payload },
+          update: { valueJson: payload },
+        })
+        .catch(() => {});
+    }, 100);
   }
 }
 
@@ -48,81 +149,21 @@ function hydrateDevLuxuryState(): void {
   try {
     if (!fs.existsSync(DEV_STATE_FILE)) return;
     const raw = JSON.parse(fs.readFileSync(DEV_STATE_FILE, 'utf8'));
-    if (Array.isArray(raw?.securityCodes)) {
-      for (const [k, v] of raw.securityCodes) {
-        securityCodeMap.set(k, {
-          ...v,
-          generatedAt: v.generatedAt ? new Date(v.generatedAt) : null,
-          trustedDevices: new Set(Array.isArray(v.trustedDevices) ? v.trustedDevices : []),
-        });
-      }
-    }
-    if (Array.isArray(raw?.extendedSettings)) {
-      for (const [k, v] of raw.extendedSettings) {
-        extendedSettingsMap.set(k, {
-          ...v,
-          updatedAt: v.updatedAt ? new Date(v.updatedAt) : new Date(),
-        });
-      }
-    }
-    if (Array.isArray(raw?.staffRecords)) {
-      for (const s of raw.staffRecords) {
-        const hydrated: StaffAccessRecord = {
-          ...s,
-          createdAt: s.createdAt ? new Date(s.createdAt) : new Date(),
-          updatedAt: s.updatedAt ? new Date(s.updatedAt) : new Date(),
-        };
-        const idx = staffRecords.findIndex((existing) => existing.id === hydrated.id || existing.userId === hydrated.userId);
-        if (idx >= 0) {
-          staffRecords[idx] = hydrated;
-        } else {
-          staffRecords.push(hydrated);
-        }
-      }
-    }
-    if (Array.isArray(raw?.spendCategories)) {
-      spendCategories.length = 0;
-      for (const c of raw.spendCategories) {
-        spendCategories.push({ ...c, createdAt: c.createdAt ? new Date(c.createdAt) : new Date() });
-      }
-    }
-    if (Array.isArray(raw?.spendEntries)) {
-      spendEntries.length = 0;
-      for (const e of raw.spendEntries) {
-        spendEntries.push({
-          ...e,
-          date: e.date ? new Date(e.date) : new Date(),
-          createdAt: e.createdAt ? new Date(e.createdAt) : new Date(),
-        });
-      }
-    }
-    if (Array.isArray(raw?.activityLogs)) {
-      activityLogs.length = 0;
-      for (const a of raw.activityLogs) {
-        activityLogs.push({ ...a, createdAt: a.createdAt ? new Date(a.createdAt) : new Date() });
-      }
-    }
-    if (Array.isArray(raw?.recycleBin)) {
-      recycleBin.length = 0;
-      for (const r of raw.recycleBin) {
-        recycleBin.push({
-          ...r,
-          deletedAt: r.deletedAt ? new Date(r.deletedAt) : new Date(),
-          expiresAt: r.expiresAt ? new Date(r.expiresAt) : new Date(),
-        });
-      }
-    }
-    if (Array.isArray(raw?.memberOverrides)) {
-      memberOverrideMap.clear();
-      for (const [k, v] of raw.memberOverrides) {
-        memberOverrideMap.set(k, {
-          ...v,
-          updatedAt: v.updatedAt ? new Date(v.updatedAt) : null,
-        });
-      }
-    }
+    applyLuxuryPayload(raw);
   } catch {
     // Ignore corrupt dev-state file
+  }
+}
+
+export async function hydrateLuxuryStoreFromDb(): Promise<void> {
+  if (!isDbMode()) return;
+  try {
+    const row = await prisma.systemSettingsStore.findUnique({ where: { key: 'store:luxury' } });
+    if (row?.valueJson) {
+      applyLuxuryPayload(row.valueJson);
+    }
+  } catch (err) {
+    console.warn('[LuxuryStore] DB hydration skipped/failed:', err instanceof Error ? err.message : err);
   }
 }
 

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { addIstDays } from '../utils/ist-date';
+import { prisma } from './prisma';
 
 const DEV_DASHBOARD_FILE = path.resolve(process.cwd(), '.dev-dashboard-state.json');
 
@@ -11,6 +12,10 @@ function isDevDashboardPersistEnabled(): boolean {
     process.env.NODE_ENV === 'development' &&
     process.env.DEV_IN_MEMORY_DB === 'true'
   );
+}
+
+function isDbMode(): boolean {
+  return !process.env.VITEST && process.env.DEV_IN_MEMORY_DB !== 'true';
 }
 
 export type EnquirySource = 'WALK_IN' | 'INSTAGRAM' | 'REFERRAL' | 'CALL' | 'WEBSITE';
@@ -432,22 +437,112 @@ function seedOperationalStore() {
   );
 }
 
+let dbDashboardPersistTimer: NodeJS.Timeout | null = null;
+
+function buildDashboardPayload() {
+  return {
+    settings: Array.from(settingsMap.entries()),
+    enquiries,
+    trainers,
+    expenses,
+    maintenanceAlerts,
+    announcements,
+    renewals,
+    memberExtras: Array.from(memberExtrasMap.entries()),
+  };
+}
+
+function applyDashboardPayload(raw: any): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  if (Array.isArray(raw.settings)) {
+    settingsMap.clear();
+    for (const [k, v] of raw.settings) {
+      settingsMap.set(k, { ...v, updatedAt: v.updatedAt ? new Date(v.updatedAt) : new Date() });
+    }
+  }
+  if (Array.isArray(raw.enquiries)) {
+    enquiries.length = 0;
+    for (const e of raw.enquiries) {
+      enquiries.push({
+        ...e,
+        followUpDate: e.followUpDate ? new Date(e.followUpDate) : null,
+        createdAt: e.createdAt ? new Date(e.createdAt) : new Date(),
+        updatedAt: e.updatedAt ? new Date(e.updatedAt) : new Date(),
+      });
+    }
+  }
+  if (Array.isArray(raw.trainers)) {
+    trainers.length = 0;
+    for (const t of raw.trainers) {
+      trainers.push({
+        ...t,
+        joiningDate: t.joiningDate ? new Date(t.joiningDate) : new Date(),
+        createdAt: t.createdAt ? new Date(t.createdAt) : new Date(),
+        updatedAt: t.updatedAt ? new Date(t.updatedAt) : new Date(),
+        payouts: Array.isArray(t.payouts)
+          ? t.payouts.map((p: TrainerPayout) => ({ ...p, paidAt: p.paidAt ? new Date(p.paidAt) : new Date() }))
+          : [],
+      });
+    }
+  }
+  if (Array.isArray(raw.expenses)) {
+    expenses.length = 0;
+    for (const x of raw.expenses) {
+      expenses.push({ ...x, date: x.date ? new Date(x.date) : new Date() });
+    }
+  }
+  if (Array.isArray(raw.maintenanceAlerts)) {
+    maintenanceAlerts.length = 0;
+    for (const m of raw.maintenanceAlerts) {
+      maintenanceAlerts.push({ ...m, dueDate: m.dueDate ? new Date(m.dueDate) : new Date() });
+    }
+  }
+  if (Array.isArray(raw.announcements)) {
+    announcements.length = 0;
+    for (const a of raw.announcements) {
+      announcements.push({ ...a, createdAt: a.createdAt ? new Date(a.createdAt) : new Date() });
+    }
+  }
+  if (Array.isArray(raw.renewals)) {
+    renewals.length = 0;
+    for (const r of raw.renewals) {
+      renewals.push({
+        ...r,
+        startDate: r.startDate ? new Date(r.startDate) : new Date(),
+        endDate: r.endDate ? new Date(r.endDate) : new Date(),
+        createdAt: r.createdAt ? new Date(r.createdAt) : new Date(),
+      });
+    }
+  }
+  if (Array.isArray(raw.memberExtras)) {
+    memberExtrasMap.clear();
+    for (const [k, v] of raw.memberExtras) {
+      memberExtrasMap.set(k, v);
+    }
+  }
+  return true;
+}
+
 function persistDashboardState(): void {
-  if (!isDevDashboardPersistEnabled()) return;
-  try {
-    const payload = {
-      settings: Array.from(settingsMap.entries()),
-      enquiries,
-      trainers,
-      expenses,
-      maintenanceAlerts,
-      announcements,
-      renewals,
-      memberExtras: Array.from(memberExtrasMap.entries()),
-    };
-    fs.writeFileSync(DEV_DASHBOARD_FILE, JSON.stringify(payload), 'utf8');
-  } catch {
-    // Ignore dev dashboard write errors
+  if (isDevDashboardPersistEnabled()) {
+    try {
+      fs.writeFileSync(DEV_DASHBOARD_FILE, JSON.stringify(buildDashboardPayload()), 'utf8');
+    } catch {
+      // Ignore dev dashboard write errors
+    }
+  }
+  if (isDbMode()) {
+    if (dbDashboardPersistTimer) clearTimeout(dbDashboardPersistTimer);
+    dbDashboardPersistTimer = setTimeout(() => {
+      const payload = JSON.parse(JSON.stringify(buildDashboardPayload()));
+      void prisma.systemSettingsStore
+        .upsert({
+          where: { key: 'store:dashboard' },
+          create: { key: 'store:dashboard', valueJson: payload },
+          update: { valueJson: payload },
+        })
+        .catch(() => {});
+    }, 100);
   }
 }
 
@@ -456,77 +551,29 @@ function hydrateDashboardState(): boolean {
   try {
     if (!fs.existsSync(DEV_DASHBOARD_FILE)) return false;
     const raw = JSON.parse(fs.readFileSync(DEV_DASHBOARD_FILE, 'utf8'));
-    if (!raw || typeof raw !== 'object') return false;
-
-    if (Array.isArray(raw.settings)) {
-      settingsMap.clear();
-      for (const [k, v] of raw.settings) {
-        settingsMap.set(k, { ...v, updatedAt: v.updatedAt ? new Date(v.updatedAt) : new Date() });
-      }
-    }
-    if (Array.isArray(raw.enquiries)) {
-      enquiries.length = 0;
-      for (const e of raw.enquiries) {
-        enquiries.push({
-          ...e,
-          followUpDate: e.followUpDate ? new Date(e.followUpDate) : null,
-          createdAt: e.createdAt ? new Date(e.createdAt) : new Date(),
-          updatedAt: e.updatedAt ? new Date(e.updatedAt) : new Date(),
-        });
-      }
-    }
-    if (Array.isArray(raw.trainers)) {
-      trainers.length = 0;
-      for (const t of raw.trainers) {
-        trainers.push({
-          ...t,
-          joiningDate: t.joiningDate ? new Date(t.joiningDate) : new Date(),
-          createdAt: t.createdAt ? new Date(t.createdAt) : new Date(),
-          updatedAt: t.updatedAt ? new Date(t.updatedAt) : new Date(),
-          payouts: Array.isArray(t.payouts)
-            ? t.payouts.map((p: TrainerPayout) => ({ ...p, paidAt: p.paidAt ? new Date(p.paidAt) : new Date() }))
-            : [],
-        });
-      }
-    }
-    if (Array.isArray(raw.expenses)) {
-      expenses.length = 0;
-      for (const x of raw.expenses) {
-        expenses.push({ ...x, date: x.date ? new Date(x.date) : new Date() });
-      }
-    }
-    if (Array.isArray(raw.maintenanceAlerts)) {
-      maintenanceAlerts.length = 0;
-      for (const m of raw.maintenanceAlerts) {
-        maintenanceAlerts.push({ ...m, dueDate: m.dueDate ? new Date(m.dueDate) : new Date() });
-      }
-    }
-    if (Array.isArray(raw.announcements)) {
-      announcements.length = 0;
-      for (const a of raw.announcements) {
-        announcements.push({ ...a, createdAt: a.createdAt ? new Date(a.createdAt) : new Date() });
-      }
-    }
-    if (Array.isArray(raw.renewals)) {
-      renewals.length = 0;
-      for (const r of raw.renewals) {
-        renewals.push({
-          ...r,
-          startDate: r.startDate ? new Date(r.startDate) : new Date(),
-          endDate: r.endDate ? new Date(r.endDate) : new Date(),
-          createdAt: r.createdAt ? new Date(r.createdAt) : new Date(),
-        });
-      }
-    }
-    if (Array.isArray(raw.memberExtras)) {
-      memberExtrasMap.clear();
-      for (const [k, v] of raw.memberExtras) {
-        memberExtrasMap.set(k, v);
-      }
-    }
-    return true;
+    return applyDashboardPayload(raw);
   } catch {
     return false;
+  }
+}
+
+export async function hydrateDashboardStoreFromDb(): Promise<void> {
+  if (!isDbMode()) return;
+  try {
+    const row = await prisma.systemSettingsStore.findUnique({ where: { key: 'store:dashboard' } });
+    if (row?.valueJson) {
+      applyDashboardPayload(row.valueJson);
+    } else {
+      // First-time DB mode: clear any dev-only seed items so production starts clean
+      enquiries.length = 0;
+      trainers.length = 0;
+      expenses.length = 0;
+      maintenanceAlerts.length = 0;
+      announcements.length = 0;
+      renewals.length = 0;
+    }
+  } catch (err) {
+    console.warn('[DashboardStore] DB hydration skipped/failed:', err instanceof Error ? err.message : err);
   }
 }
 

@@ -224,18 +224,24 @@ hydrate();
 export async function hydrateSuperadminFromDb(): Promise<void> {
   if (!isDbMode()) return;
   try {
-    const [admins, codes, flags, audits, platformRow] = await Promise.all([
+    const [admins, codes, flags, audits, platformRow, eventsRow] = await Promise.all([
       prisma.superAdmin.findMany(),
       prisma.gymCodeRecord.findMany(),
       prisma.gymFeatureFlag.findMany(),
       prisma.superAdminAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 500 }),
       prisma.systemSettingsStore.findUnique({ where: { key: 'platform' } }),
+      prisma.systemSettingsStore.findUnique({ where: { key: 'store:superadmin-events' } }),
     ]);
     if (platformRow?.valueJson && typeof platformRow.valueJson === 'object') {
       state.platformSettings = {
         ...state.platformSettings,
         ...(platformRow.valueJson as Partial<PlatformSettings>),
       };
+    }
+    if (eventsRow?.valueJson && typeof eventsRow.valueJson === 'object') {
+      const ev = eventsRow.valueJson as { problems?: PlatformProblemRecord[]; imageEvents?: ImageAuditRecord[] };
+      if (Array.isArray(ev.problems)) state.problems = ev.problems;
+      if (Array.isArray(ev.imageEvents)) state.imageEvents = ev.imageEvents;
     }
     if (admins.length > 0) {
       state.superAdmins = admins.map((a) => ({
@@ -635,12 +641,29 @@ export function updatePlatformSettings(patch: Partial<PlatformSettings>): Platfo
   return state.platformSettings;
 }
 
+function persistSuperadminEventsToDb(): void {
+  if (!isDbMode()) return;
+  void prisma.systemSettingsStore
+    .upsert({
+      where: { key: 'store:superadmin-events' },
+      create: {
+        key: 'store:superadmin-events',
+        valueJson: { problems: state.problems.slice(0, 200), imageEvents: state.imageEvents.slice(0, 500) } as any,
+      },
+      update: {
+        valueJson: { problems: state.problems.slice(0, 200), imageEvents: state.imageEvents.slice(0, 500) } as any,
+      },
+    })
+    .catch(() => {});
+}
+
 export function purgeGymFromSuperadminStore(gymId: string): void {
   state.gymCodes = state.gymCodes.filter((g) => g.gymId !== gymId);
   state.featureFlags = state.featureFlags.filter((f) => f.gymId !== gymId);
   state.mailLogs = state.mailLogs.filter((m) => m.gymId !== gymId);
   state.imageEvents = state.imageEvents.filter((e) => e.gymId !== gymId);
   persist();
+  persistSuperadminEventsToDb();
 }
 
 export function recordProblem(input: {
