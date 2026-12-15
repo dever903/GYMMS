@@ -36,6 +36,7 @@ import {
 } from '../utils/ist-date';
 import { classifyMember, isLongInactive } from '../utils/member-classification';
 import { addDays, DateFilterPreset, resolveDateRange } from '../utils/membership';
+import { sendTransactionalEmail } from '../utils/otp';
 
 const router = Router();
 router.use(requireAuth);
@@ -2036,6 +2037,187 @@ router.get(
         insights,
         rows: paginated,
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      },
+    });
+  })
+);
+
+// POST /api/dashboard/daily-report/send — manually send today's summary report to owner's email without changing scheduled digest time
+router.post(
+  '/daily-report/send',
+  requireTenant,
+  requireRole('SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER'),
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId;
+    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
+
+    const bodyEmail = typeof req.body?.recipientEmail === 'string' ? req.body.recipientEmail.trim() : '';
+    const gym = await prisma.gym.findUnique({
+      where: { id: gymId },
+      select: { name: true, email: true, gymCode: true },
+    });
+    const ext = getExtendedSettings(gymId);
+    const recipient = bodyEmail || ext.ownerDigestEmail || gym?.email || req.user!.email;
+    if (!recipient) {
+      throw new AppError(400, 'RECIPIENT_REQUIRED', 'Enter a Gmail/email address for the daily report.');
+    }
+
+    const now = new Date();
+    const istToday = getIstDayBounds(now);
+    const windows = getIstExpiryWindows(7, 30, now);
+
+    const [todayPaymentsAgg, members] = await Promise.all([
+      prisma.payment.aggregate({
+        where: {
+          gymId,
+          status: 'COMPLETED',
+          paidAt: { gte: istToday.start, lte: istToday.end },
+        },
+        _sum: { amount: true },
+      }),
+      prisma.member.findMany({
+        where: { gymId, status: { not: 'ARCHIVED' } },
+        include: {
+          memberships: {
+            include: { plan: { select: { id: true, name: true, price: true } } },
+            orderBy: { endDate: 'desc' },
+          },
+          invoices: {
+            where: { status: { notIn: ['CANCELLED', 'REFUNDED'] } },
+            select: { dueAmount: true },
+          },
+        },
+        orderBy: { joinedAt: 'desc' },
+      }),
+    ]);
+
+    const todayRevenue = Math.round(Number(todayPaymentsAgg._sum.amount ?? 0));
+    const newMembersToday = members.filter(
+      (m) => m.joinedAt >= istToday.start && m.joinedAt <= istToday.end
+    );
+
+    const expiredMembers = members.filter((m) => {
+      const c = classifyMember(m, { now, soonEnd: windows.soonEnd });
+      return c.bucket === 'EXPIRED' || c.bucket === 'INACTIVE';
+    });
+
+    const pendingDueMembers = members
+      .filter((m) => !isLongInactive(m, now))
+      .map((m) => {
+        const due = m.invoices.reduce((sum, inv) => sum + Number(inv.dueAmount ?? 0), 0);
+        return {
+          fullName: m.fullName,
+          memberCode: m.memberCode,
+          phone: m.phone,
+          planName: m.memberships[0]?.plan?.name ?? 'N/A',
+          dueAmount: Math.round(due),
+        };
+      })
+      .filter((m) => m.dueAmount > 0);
+
+    const pendingDueTotal = pendingDueMembers.reduce((sum, m) => sum + m.dueAmount, 0);
+
+    const dateLabel = new Intl.DateTimeFormat('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Asia/Kolkata',
+    }).format(now);
+
+    const dueRowsText =
+      pendingDueMembers.length > 0
+        ? pendingDueMembers
+            .map((m, i) => `${i + 1}. ${m.fullName} (${m.memberCode}) | ${m.phone} | Plan: ${m.planName} | Due: Rs ${m.dueAmount}`)
+            .join('\n')
+        : 'No active pending dues.';
+
+    const dueRowsHtml =
+      pendingDueMembers.length > 0
+        ? `<table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:13px;">
+            <thead>
+              <tr style="background:#151F35;color:#CDB4DB;text-align:left;">
+                <th style="padding:8px;border:1px solid #2b3b5c;">Member</th>
+                <th style="padding:8px;border:1px solid #2b3b5c;">Phone</th>
+                <th style="padding:8px;border:1px solid #2b3b5c;">Plan</th>
+                <th style="padding:8px;border:1px solid #2b3b5c;">Pending Due</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${pendingDueMembers
+                .map(
+                  (m) => `<tr>
+                    <td style="padding:8px;border:1px solid #e2e8f0;">${m.fullName} (${m.memberCode})</td>
+                    <td style="padding:8px;border:1px solid #e2e8f0;">${m.phone}</td>
+                    <td style="padding:8px;border:1px solid #e2e8f0;">${m.planName}</td>
+                    <td style="padding:8px;border:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">Rs ${m.dueAmount}</td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>`
+        : '<p style="color:#64748b;font-size:13px;">No active pending dues.</p>';
+
+    const gymName = gym?.name || 'GYM OS';
+    const subject = `${gymName} Daily Report (${dateLabel})`;
+    const text = [
+      `${gymName} — Daily Update Report (${dateLabel})`,
+      '',
+      `Today's Revenue: Rs ${todayRevenue}`,
+      `Total Pending Due: Rs ${pendingDueTotal} (${pendingDueMembers.length} member(s))`,
+      `Expired / Inactive Members: ${expiredMembers.length}`,
+      `New Members Today: ${newMembersToday.length}`,
+      '',
+      'Pending Due Member Details:',
+      dueRowsText,
+    ].join('\n');
+
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;color:#0f172a;">
+        <h2 style="margin-bottom:4px;">${gymName} — Daily Report</h2>
+        <p style="color:#64748b;margin-top:0;font-size:13px;">${dateLabel} (IST)</p>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0;">
+          <div style="padding:12px;border:1px solid #e2e8f0;border-radius:8px;">
+            <div style="font-size:12px;color:#64748b;">Today's Revenue</div>
+            <div style="font-size:20px;font-weight:700;color:#059669;">Rs ${todayRevenue}</div>
+          </div>
+          <div style="padding:12px;border:1px solid #e2e8f0;border-radius:8px;">
+            <div style="font-size:12px;color:#64748b;">Total Pending Due</div>
+            <div style="font-size:20px;font-weight:700;color:#dc2626;">Rs ${pendingDueTotal}</div>
+          </div>
+          <div style="padding:12px;border:1px solid #e2e8f0;border-radius:8px;">
+            <div style="font-size:12px;color:#64748b;">Expired Members</div>
+            <div style="font-size:20px;font-weight:700;">${expiredMembers.length}</div>
+          </div>
+          <div style="padding:12px;border:1px solid #e2e8f0;border-radius:8px;">
+            <div style="font-size:12px;color:#64748b;">New Members Today</div>
+            <div style="font-size:20px;font-weight:700;">${newMembersToday.length}</div>
+          </div>
+        </div>
+        <h3 style="margin-top:18px;margin-bottom:6px;font-size:15px;">Pending Due Members (${pendingDueMembers.length})</h3>
+        ${dueRowsHtml}
+      </div>
+    `;
+
+    const sent = await sendTransactionalEmail({
+      to: recipient,
+      subject,
+      text,
+      html,
+      senderName: gymName,
+    });
+
+    res.json({
+      success: true,
+      data: {
+        sent,
+        recipient,
+        summary: {
+          todayRevenue,
+          pendingDueTotal,
+          pendingDueMembersCount: pendingDueMembers.length,
+          expiredMembersCount: expiredMembers.length,
+          newMembersCount: newMembersToday.length,
+        },
       },
     });
   })

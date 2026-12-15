@@ -78,6 +78,7 @@ export default function SettingsPage() {
   const [form, setForm] = useState<FullSettingsPayload>(DEFAULT_PAYLOAD);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [sendingDailyReport, setSendingDailyReport] = useState(false);
 
   // Backups & Data Safety (10-day FIFO)
   const [backups, setBackups] = useState<Array<{ filename: string; reason: string; sizeBytes: number; createdAt: string }>>([]);
@@ -722,6 +723,60 @@ export default function SettingsPage() {
                     aria-label="Daily report time"
                     className="rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-1.5 text-xs text-[#CDB4DB] tabular-nums"
                   />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-[#8996AD]">
+                    Scheduled daily report time stays unchanged; click to send today&apos;s report right now.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={sendingDailyReport}
+                    onClick={async () => {
+                      setSendingDailyReport(true);
+                      try {
+                        const res = await apiFetch<{
+                          sent: boolean;
+                          recipient: string;
+                          summary: {
+                            todayRevenue: number;
+                            pendingDueTotal: number;
+                            expiredMembersCount: number;
+                            newMembersCount: number;
+                          };
+                        }>('/settings/daily-report/send', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            recipientEmail: form.ownerDigestEmail.trim() || undefined,
+                          }),
+                        });
+                        if (res.sent) {
+                          toast({
+                            title: `Daily report sent to ${res.recipient}`,
+                            description: `Today's Rev: Rs ${res.summary.todayRevenue} · Pending Due: Rs ${res.summary.pendingDueTotal} · Expired: ${res.summary.expiredMembersCount} · New: ${res.summary.newMembersCount}`,
+                            variant: 'success',
+                          });
+                        } else {
+                          toast({
+                            title: 'Report generated, but email delivery failed',
+                            description: 'Check Brevo sender/key in Super Admin Mail Center.',
+                            variant: 'error',
+                          });
+                        }
+                      } catch (err) {
+                        toast({
+                          title: 'Failed to send daily report',
+                          description: err instanceof ApiError ? err.message : undefined,
+                          variant: 'error',
+                        });
+                      } finally {
+                        setSendingDailyReport(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#D1F568] px-3 py-1.5 text-xs font-semibold text-[#0A1020] disabled:opacity-50"
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    <span>{sendingDailyReport ? 'Sending...' : 'Send Daily Report Now'}</span>
+                  </button>
                 </div>
               </div>
             </div>
