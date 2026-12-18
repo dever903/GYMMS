@@ -30,8 +30,10 @@ import {
   Clock,
   CheckCircle2,
   Globe,
+  MoreHorizontal,
   LucideIcon,
 } from 'lucide-react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { useAuth, UserRole, getFirstAllowedRoute } from '@/lib/auth-context';
 import { useMotionPrefs, useScrollProgress } from '@/lib/motion-prefs';
 import { useNavHistory } from '@/lib/nav-history';
@@ -210,6 +212,8 @@ export function AppShell({
   const { goBack } = useNavHistory();
   const { user, logout, loading } = useAuth();
   const { reduceAnimations, toggleReduceAnimations } = useMotionPrefs();
+  const prefersReduced = useReducedMotion();
+  const shouldReduce = Boolean(reduceAnimations || prefersReduced);
   const { progress, scrolled } = useScrollProgress();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -322,6 +326,8 @@ export function AppShell({
 
   const isNavActive = (href: string) =>
     pathname === href || (href !== '/dashboard' && pathname.startsWith(`${href}/`));
+
+  const primaryMobileNav = visibleNav.slice(0, 4);
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#151F35] text-[#CDB4DB] border-r border-[#CDB4DB]/[0.08]">
@@ -753,39 +759,108 @@ export function AppShell({
           </div>
         </div>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[var(--container-max,1440px)] w-full mx-auto">
-          {profileIncomplete && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              <span>
-                Please complete your Gym Profile (Gym Name, 10-digit Phone, and Address) in Settings to unlock full operations.
-              </span>
-              <Link
-                href="/settings"
-                className="rounded-lg bg-[#ffc8dd] px-3 py-1.5 font-semibold text-[#0A1020] hover:opacity-90"
-              >
-                Complete profile
-              </Link>
-            </div>
-          )}
-          {routeBlocked ? (
-            <div className="mx-auto max-w-md rounded-2xl border border-rose-500/30 bg-[#1B2942] p-6 text-center shadow-lg">
-              <h2 className="text-base font-semibold text-[#CDB4DB]">Access restricted</h2>
-              <p className="mt-1.5 text-sm text-[#8996AD]">
-                Your admin has disabled access to this section for your account.
-              </p>
-              <button
-                type="button"
-                onClick={() => router.push(getFirstAllowedRoute(user))}
-                className="mt-4 rounded-xl bg-[#ffc8dd] px-4 py-2 text-xs font-medium text-[#0A1020]"
-              >
-                Go to allowed workspace
-              </button>
-            </div>
-          ) : (
-            children
-          )}
+        <main className="flex-1 p-4 pb-20 sm:p-6 md:pb-6 max-w-[var(--container-max,1440px)] w-full mx-auto">
+          <motion.div
+            key={pathname}
+            initial={shouldReduce ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: shouldReduce ? 0 : 0.18, ease: 'easeOut' }}
+          >
+            {profileIncomplete && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                <span>
+                  Please complete your Gym Profile (Gym Name, 10-digit Phone, and Address) in Settings to unlock full operations.
+                </span>
+                <Link
+                  href="/settings"
+                  className="rounded-lg bg-[#ffc8dd] px-3 py-1.5 font-semibold text-[#0A1020] hover:opacity-90"
+                >
+                  Complete profile
+                </Link>
+              </div>
+            )}
+            {routeBlocked ? (
+              <div className="mx-auto max-w-md rounded-2xl border border-rose-500/30 bg-[#1B2942] p-6 text-center shadow-lg">
+                <h2 className="text-base font-semibold text-[#CDB4DB]">Access restricted</h2>
+                <p className="mt-1.5 text-sm text-[#8996AD]">
+                  Your admin has disabled access to this section for your account.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => router.push(getFirstAllowedRoute(user))}
+                  className="mt-4 rounded-xl bg-[#ffc8dd] px-4 py-2 text-xs font-medium text-[#0A1020]"
+                >
+                  Go to allowed workspace
+                </button>
+              </div>
+            ) : (
+              children
+            )}
+          </motion.div>
         </main>
       </div>
+
+      {/* Mobile App Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile primary navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#CDB4DB]/[0.1] bg-[#151F35]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="flex items-stretch justify-around px-1">
+          {primaryMobileNav.map((item) => {
+            const Icon = item.icon;
+            const active = isNavActive(item.href);
+
+            if (item.newTab) {
+              return (
+                <a
+                  key={item.href}
+                  href={`${item.href}#wb_handoff=1`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => prepareWebsiteBuilderHandoff()}
+                  className={`key-press flex flex-1 min-w-0 flex-col items-center justify-center gap-1 py-2 px-1 min-h-[56px] transition-colors ${
+                    active ? 'text-[#ffc8dd]' : 'text-[#8996AD] hover:text-[#CDB4DB]'
+                  }`}
+                >
+                  <Icon className="h-5 w-5 shrink-0" strokeWidth={active ? 2 : 1.5} />
+                  <span className="max-w-full truncate text-[11px] font-medium leading-none">
+                    {item.label}
+                  </span>
+                </a>
+              );
+            }
+
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                prefetch={true}
+                className={`key-press flex flex-1 min-w-0 flex-col items-center justify-center gap-1 py-2 px-1 min-h-[56px] transition-colors ${
+                  active ? 'text-[#ffc8dd]' : 'text-[#8996AD] hover:text-[#CDB4DB]'
+                }`}
+              >
+                <Icon className="h-5 w-5 shrink-0" strokeWidth={active ? 2 : 1.5} />
+                <span className="max-w-full truncate text-[11px] font-medium leading-none">
+                  {item.label}
+                </span>
+              </Link>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="More navigation options"
+            aria-expanded={mobileOpen}
+            className="key-press flex flex-1 min-w-0 flex-col items-center justify-center gap-1 py-2 px-1 min-h-[56px] text-[#8996AD] hover:text-[#CDB4DB] transition-colors"
+          >
+            <MoreHorizontal className="h-5 w-5 shrink-0" strokeWidth={1.5} />
+            <span className="max-w-full truncate text-[11px] font-medium leading-none">
+              More
+            </span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

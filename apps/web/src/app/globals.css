@@ -84,6 +84,8 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
     color-scheme: dark;
     overflow-x: clip;
   }
@@ -93,6 +95,7 @@
     color: #CDB4DB;
     min-height: 100dvh;
     overflow-x: clip;
+    overscroll-behavior-y: contain;
     padding-inline-start: var(--safe-left);
     padding-inline-end: var(--safe-right);
   }
@@ -844,10 +847,46 @@ html {
   }
 }
 
+/* Standalone & Safe-Area Utilities */
+.safe-top {
+  padding-top: var(--safe-top);
+}
+
+.safe-bottom {
+  padding-bottom: var(--safe-bottom);
+}
+
+.safe-x {
+  padding-inline-start: var(--safe-left);
+  padding-inline-end: var(--safe-right);
+}
+
+@media (display-mode: standalone) {
+  body {
+    overscroll-behavior-y: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  input,
+  textarea,
+  select,
+  [contenteditable='true'] {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+}
+
 /* E. Reduced Motion & Off Mode */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
   .animate-ken-burns,
   .hero-rise,

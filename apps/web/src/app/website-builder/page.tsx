@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { motion } from 'framer-motion';
 import {
   ArrowDown,
   ArrowUp,
@@ -539,7 +540,36 @@ export default function WebsiteBuilderPage() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#0A1020] text-[#CDB4DB] flex flex-col">
+    <>
+      <div className="lg:hidden min-h-[100dvh] bg-[#0A1020] text-[#CDB4DB] flex items-center justify-center p-6">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, ease: 'easeOut' }}
+          className="w-full max-w-md rounded-2xl border border-[#CDB4DB]/15 bg-[#151F35] p-8 shadow-md"
+        >
+          <div className="mb-6 inline-flex h-12 w-12 items-center justify-center rounded-xl border border-[#CDB4DB]/15 bg-[#0A1020] text-[#ffc8dd]">
+            <Monitor className="h-6 w-6" />
+          </div>
+          <h1 className="text-xl font-bold tracking-tight text-[#F1F5F9]">
+            Website Builder is Desktop-Only
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-[#8996AD]">
+            The live canvas and drag-and-drop hero editor require a desktop screen at least 1024px wide. Switch to a laptop or desktop browser to customize and publish your gym website.
+          </p>
+          <div className="mt-6">
+            <Link
+              href="/dashboard"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#ffc8dd] px-4 py-2.5 text-sm font-bold text-[#0A1020] shadow-sm transition-transform hover:brightness-95 active:scale-[0.98]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Back to Dashboard</span>
+            </Link>
+          </div>
+        </motion.div>
+      </div>
+
+      <div className="hidden lg:flex min-h-[100dvh] bg-[#0A1020] text-[#CDB4DB] flex-col">
       {/* Full-Width Standalone Studio Top Bar (no admin sidebar) */}
       <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[#CDB4DB]/[0.08] bg-[#151F35]/95 backdrop-blur-md px-4 py-2.5 sm:px-6">
         <div className="flex items-center gap-3 min-w-0">
@@ -2981,6 +3011,7 @@ export default function WebsiteBuilderPage() {
         </div>
       )}
       </main>
-    </div>
+      </div>
+    </>
   );
 }
