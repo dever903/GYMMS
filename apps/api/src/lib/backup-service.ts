@@ -44,12 +44,15 @@ export function enforceDailyFifoRetention(
   return deleted;
 }
 
-export async function collectFullSnapshot(): Promise<Record<string, unknown>> {
+export async function collectFullSnapshot(gymId?: string): Promise<Record<string, unknown>> {
+  const gymWhere = gymId ? { id: gymId } : undefined;
+  const tenantWhere = gymId ? { gymId } : undefined;
   const [gyms, branches, users, members, plans, memberships, invoices, payments, auditLogs] =
     await Promise.all([
-      prisma.gym.findMany(),
-      prisma.branch.findMany(),
+      prisma.gym.findMany(gymWhere ? { where: gymWhere } : undefined),
+      prisma.branch.findMany(tenantWhere ? { where: tenantWhere } : undefined),
       prisma.user.findMany({
+        ...(tenantWhere ? { where: tenantWhere } : {}),
         select: {
           id: true,
           gymId: true,
@@ -65,12 +68,16 @@ export async function collectFullSnapshot(): Promise<Record<string, unknown>> {
           lastLoginAt: true,
         },
       }),
-      prisma.member.findMany(),
-      prisma.membershipPlan.findMany(),
-      prisma.memberMembership.findMany(),
-      prisma.invoice.findMany(),
-      prisma.payment.findMany(),
-      prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 1000 }),
+      prisma.member.findMany(tenantWhere ? { where: tenantWhere } : undefined),
+      prisma.membershipPlan.findMany(tenantWhere ? { where: tenantWhere } : undefined),
+      prisma.memberMembership.findMany(tenantWhere ? { where: tenantWhere } : undefined),
+      prisma.invoice.findMany(tenantWhere ? { where: tenantWhere } : undefined),
+      prisma.payment.findMany(tenantWhere ? { where: tenantWhere } : undefined),
+      prisma.auditLog.findMany({
+        ...(tenantWhere ? { where: tenantWhere } : {}),
+        orderBy: { createdAt: 'desc' },
+        take: 1000,
+      }),
     ]);
 
   return {
@@ -155,8 +162,10 @@ export function listBackups(): { backups: BackupFileInfo[]; lastBackupAt: string
 
 export function resolveSafeBackupPath(filename: string): string | null {
   if (!/^[a-zA-Z0-9._-]+\.json$/.test(filename)) return null;
-  const fullPath = path.resolve(BACKUPS_DIR, filename);
-  if (!fullPath.startsWith(BACKUPS_DIR)) return null;
+  const baseDir = path.resolve(BACKUPS_DIR);
+  const fullPath = path.resolve(baseDir, filename);
+  const rel = path.relative(baseDir, fullPath);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
   if (!fs.existsSync(fullPath)) return null;
   return fullPath;
 }

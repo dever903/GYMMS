@@ -134,10 +134,8 @@ export function AddMemberModal({ open, onClose, onSuccess }: AddMemberModalProps
   const selectedPlan = plans.find((p) => p.id === planId);
   useEffect(() => {
     if (!selectedPlan || !startDate) return;
-    const d = new Date(startDate);
-    if (Number.isNaN(d.getTime())) return;
-    d.setDate(d.getDate() + selectedPlan.durationDays);
-    setEndDate(d.toISOString().slice(0, 10));
+    const nextEnd = addDaysToYmd(startDate, selectedPlan.durationDays);
+    if (nextEnd) setEndDate(nextEnd);
   }, [selectedPlan, startDate]);
 
   const planFee = Number(selectedPlan?.price || 0);

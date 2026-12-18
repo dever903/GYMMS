@@ -274,38 +274,51 @@ export default function SettingsPage() {
         return;
       }
 
+      const escapeHtml = (value: unknown): string =>
+        String(value ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+
       const memberRows = report.newMembers
         .map(
           (m) =>
-            `<tr><td>${m.memberCode}</td><td>${m.fullName}</td><td>${m.phone}</td><td>${m.status}</td><td>${formatDate(m.joinedAt)}</td></tr>`
+            `<tr><td>${escapeHtml(m.memberCode)}</td><td>${escapeHtml(m.fullName)}</td><td>${escapeHtml(m.phone)}</td><td>${escapeHtml(m.status)}</td><td>${escapeHtml(formatDate(m.joinedAt))}</td></tr>`
         )
         .join('') || '<tr><td colspan="5">No new members in this period</td></tr>';
 
       const paymentRows = report.payments
         .map(
           (p) =>
-            `<tr><td>${p.memberName} (${p.memberCode})</td><td>${p.phone}</td><td>${formatCurrency(p.amount)}</td><td>${p.method}</td><td>${formatDateTime(p.paidAt)}</td></tr>`
+            `<tr><td>${escapeHtml(p.memberName)} (${escapeHtml(p.memberCode)})</td><td>${escapeHtml(p.phone)}</td><td>${escapeHtml(formatCurrency(p.amount))}</td><td>${escapeHtml(p.method)}</td><td>${escapeHtml(formatDateTime(p.paidAt))}</td></tr>`
         )
         .join('') || '<tr><td colspan="5">No payments recorded in this period</td></tr>';
 
       const spendRows = report.spends
         .map(
           (s) =>
-            `<tr><td>${s.categoryName}</td><td>${s.vendor || s.notes || '-'}</td><td>${formatCurrency(s.amount)}</td><td>${s.paymentMode}</td><td>${formatDate(s.date)}</td></tr>`
+            `<tr><td>${escapeHtml(s.categoryName)}</td><td>${escapeHtml(s.vendor || s.notes || '-')}</td><td>${escapeHtml(formatCurrency(s.amount))}</td><td>${escapeHtml(s.paymentMode)}</td><td>${escapeHtml(formatDate(s.date))}</td></tr>`
         )
         .join('') || '<tr><td colspan="5">No spend recorded in this period</td></tr>';
 
       const dueRows = report.pendingDues
         .map(
           (d) =>
-            `<tr><td>${d.invoiceNumber}</td><td>${d.memberName}</td><td>${d.phone}</td><td>${formatCurrency(d.dueAmount)}</td><td>${formatDate(d.dueDate)}</td></tr>`
+            `<tr><td>${escapeHtml(d.invoiceNumber)}</td><td>${escapeHtml(d.memberName)}</td><td>${escapeHtml(d.phone)}</td><td>${escapeHtml(formatCurrency(d.dueAmount))}</td><td>${escapeHtml(formatDate(d.dueDate))}</td></tr>`
         )
         .join('') || '<tr><td colspan="5">No pending dues</td></tr>';
+
+      const safeGymName = escapeHtml(report.gymProfile?.name || 'GYM OS');
+      const safeGymCode = report.gymProfile?.gymCode
+        ? `(ID: ${escapeHtml(report.gymProfile.gymCode)})`
+        : '';
 
       win.document.write(`<!DOCTYPE html>
 <html>
 <head>
-  <title>Universal Gym Report - ${report.gymProfile?.name || 'GYM OS'}</title>
+  <title>Universal Gym Report - ${safeGymName}</title>
   <style>
     body { font-family: Arial, sans-serif; color: #111827; padding: 24px; font-size: 12px; }
     h1 { margin: 0 0 4px; font-size: 20px; }
@@ -324,17 +337,17 @@ export default function SettingsPage() {
 <body>
   <div style="display:flex;justify-content:space-between;align-items:center;">
     <div>
-      <h1>${report.gymProfile?.name || 'GYM OS'} ${report.gymProfile?.gymCode ? `(ID: ${report.gymProfile.gymCode})` : ''}</h1>
-      <div class="meta">Period: ${formatDate(report.range.from)} to ${formatDate(report.range.to)} · Generated ${formatDateTime(new Date())}</div>
+      <h1>${safeGymName} ${safeGymCode}</h1>
+      <div class="meta">Period: ${escapeHtml(formatDate(report.range.from))} to ${escapeHtml(formatDate(report.range.to))} · Generated ${escapeHtml(formatDateTime(new Date()))}</div>
     </div>
     <button onclick="window.print()" style="padding:8px 14px;background:#111827;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save / Print PDF</button>
   </div>
   <div class="grid">
-    <div class="card"><div class="lbl">New Members</div><div class="val">${report.summary.newMembersCount}</div></div>
-    <div class="card"><div class="lbl">Total Collected</div><div class="val">${formatCurrency(report.summary.totalCollected)}</div></div>
-    <div class="card"><div class="lbl">Total Spend</div><div class="val">${formatCurrency(report.summary.totalSpend)}</div></div>
-    <div class="card"><div class="lbl">Net Profit</div><div class="val">${formatCurrency(report.summary.netProfit)}</div></div>
-    <div class="card"><div class="lbl">Pending Dues</div><div class="val">${formatCurrency(report.summary.totalPendingDue)}</div></div>
+    <div class="card"><div class="lbl">New Members</div><div class="val">${escapeHtml(report.summary.newMembersCount)}</div></div>
+    <div class="card"><div class="lbl">Total Collected</div><div class="val">${escapeHtml(formatCurrency(report.summary.totalCollected))}</div></div>
+    <div class="card"><div class="lbl">Total Spend</div><div class="val">${escapeHtml(formatCurrency(report.summary.totalSpend))}</div></div>
+    <div class="card"><div class="lbl">Net Profit</div><div class="val">${escapeHtml(formatCurrency(report.summary.netProfit))}</div></div>
+    <div class="card"><div class="lbl">Pending Dues</div><div class="val">${escapeHtml(formatCurrency(report.summary.totalPendingDue))}</div></div>
   </div>
   <h2>New Members (${report.newMembers.length})</h2>
   <table><thead><tr><th>Code</th><th>Name</th><th>Phone</th><th>Status</th><th>Joined</th></tr></thead><tbody>${memberRows}</tbody></table>

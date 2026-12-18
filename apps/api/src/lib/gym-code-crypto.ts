@@ -1,12 +1,26 @@
 import crypto from 'node:crypto';
 
 function getEncryptionKey(): Buffer {
-  const raw = process.env.GYM_CODE_ENCRYPTION_KEY || process.env.JWT_ACCESS_SECRET || 'dev-gym-code-key';
+  const configured = process.env.GYM_CODE_ENCRYPTION_KEY;
+  if (process.env.NODE_ENV === 'production') {
+    if (!configured || configured.length < 32) {
+      throw new Error('GYM_CODE_ENCRYPTION_KEY must be configured (>= 32 chars) in production');
+    }
+    return crypto.createHash('sha256').update(configured).digest();
+  }
+  const raw = configured || process.env.JWT_ACCESS_SECRET || 'dev-gym-code-key';
   return crypto.createHash('sha256').update(raw).digest();
 }
 
 function getHmacKey(): Buffer {
-  const raw = process.env.GYM_CODE_HMAC_KEY || process.env.JWT_REFRESH_SECRET || 'dev-gym-hmac-key';
+  const configured = process.env.GYM_CODE_HMAC_KEY;
+  if (process.env.NODE_ENV === 'production') {
+    if (!configured || configured.length < 32) {
+      throw new Error('GYM_CODE_HMAC_KEY must be configured (>= 32 chars) in production');
+    }
+    return crypto.createHash('sha256').update(configured).digest();
+  }
+  const raw = configured || process.env.JWT_REFRESH_SECRET || 'dev-gym-hmac-key';
   return crypto.createHash('sha256').update(raw).digest();
 }
 
@@ -93,10 +107,15 @@ export function computeTotpCode(secret: string, counterOffset = 0): string {
 export function verifyTotp(secret: string, code: string): boolean {
   const clean = code.replace(/\s+/g, '');
   if (!/^\d{6}$/.test(clean)) return false;
+  const cleanBuf = Buffer.from(clean, 'utf8');
+  let matched = false;
   for (const offset of [-1, 0, 1]) {
-    if (computeTotpCode(secret, offset) === clean) return true;
+    const candidateBuf = Buffer.from(computeTotpCode(secret, offset), 'utf8');
+    if (candidateBuf.length === cleanBuf.length && crypto.timingSafeEqual(candidateBuf, cleanBuf)) {
+      matched = true;
+    }
   }
-  return false;
+  return matched;
 }
 
 export function buildTotpUri(email: string, secret: string, issuer = 'GYM OS SuperAdmin'): string {

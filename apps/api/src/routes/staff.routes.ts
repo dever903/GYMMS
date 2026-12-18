@@ -128,7 +128,7 @@ router.get(
 
     const staffWithPasswords = staffList.map((s) => ({
       ...s,
-      visiblePassword: canSeePasswords ? (vaultMap[s.userId] ?? null) : null,
+      ...(canSeePasswords ? { visiblePassword: vaultMap[s.userId] ?? null } : {}),
     }));
 
     res.json({
@@ -155,6 +155,16 @@ router.post(
     if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
 
     const body = createStaffSchema.parse(req.body);
+    const isOwnerOrSuperAdmin = req.user!.role === 'GYM_OWNER' || req.user!.role === 'SUPER_ADMIN';
+    if (!isOwnerOrSuperAdmin) {
+      if (body.role === 'BRANCH_MANAGER') {
+        throw new AppError(403, 'FORBIDDEN', 'Only Gym Owner or Super Admin can assign BRANCH_MANAGER role');
+      }
+      if (body.permissions !== undefined) {
+        throw new AppError(403, 'FORBIDDEN', 'Only Gym Owner or Super Admin can assign custom permissions');
+      }
+    }
+
     const existing = await prisma.user.findUnique({ where: { email: body.email } });
     if (existing) {
       throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists');
@@ -201,7 +211,7 @@ router.post(
       permissions,
     });
 
-    await saveEncryptedUserPassword(user.id, gymId, body.password);
+    await saveEncryptedUserPassword(user.id, gymId, body.password, body.role);
 
     logActivity({
       gymId,
@@ -221,7 +231,15 @@ router.post(
       isSuspicious: false,
     });
 
-    res.status(201).json({ success: true, data: { staff: { ...staff, visiblePassword: body.password } } });
+    res.status(201).json({
+      success: true,
+      data: {
+        staff: {
+          ...staff,
+          ...(isOwnerOrSuperAdmin ? { visiblePassword: body.password } : {}),
+        },
+      },
+    });
   })
 );
 
@@ -253,7 +271,7 @@ router.patch(
       prisma.refreshToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } }),
     ]);
 
-    await saveEncryptedUserPassword(user.id, gymId, password);
+    await saveEncryptedUserPassword(user.id, gymId, password, user.role);
 
     logActivity({
       gymId,
@@ -286,6 +304,23 @@ async function handleStaffUpdate(req: any, res: any) {
   if (!current) throw new AppError(404, 'STAFF_NOT_FOUND', 'Staff member not found');
 
   const body = updateStaffSchema.parse(req.body);
+  const isOwnerOrSuperAdmin = req.user!.role === 'GYM_OWNER' || req.user!.role === 'SUPER_ADMIN';
+
+  if (
+    current.userId === req.user!.sub &&
+    (body.role !== undefined || body.permissions !== undefined || body.templateName !== undefined)
+  ) {
+    throw new AppError(403, 'FORBIDDEN', 'You cannot modify your own role or permissions');
+  }
+
+  if (!isOwnerOrSuperAdmin) {
+    if (body.role === 'BRANCH_MANAGER') {
+      throw new AppError(403, 'FORBIDDEN', 'Only Gym Owner or Super Admin can assign BRANCH_MANAGER role');
+    }
+    if (body.permissions !== undefined) {
+      throw new AppError(403, 'FORBIDDEN', 'Only Gym Owner or Super Admin can assign custom permissions');
+    }
+  }
 
   if (body.isActive !== undefined || body.role !== undefined || body.fullName !== undefined) {
     await prisma.user.update({
@@ -296,6 +331,14 @@ async function handleStaffUpdate(req: any, res: any) {
         ...(body.fullName !== undefined ? { fullName: body.fullName } : {}),
       },
     });
+  }
+
+  if (body.isActive === false) {
+    await prisma.refreshToken.updateMany({
+      where: { userId: current.userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    revokeAllStaffSessions(gymId, current.userId);
   }
 
   const updated = updateStaffRecord(gymId, staffId, {

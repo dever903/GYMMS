@@ -74,17 +74,32 @@ const resetPasswordSchema = z.object({
   newPassword: z.string().min(6, 'Password must be at least 6 characters').max(128),
 });
 
-const verifyGymCodeSchema = z
-  .object({
-    email: z.string().trim().min(3).optional(),
-    identifier: z.string().trim().min(3).optional(),
-    code: z.string().regex(/^\d{8}$/, 'Gym security code must be 8 digits'),
-    deviceId: z.string().min(2).max(120).optional(),
-  })
-  .refine((data) => Boolean(data.email || data.identifier), {
-    message: 'Email or mobile number is required',
-    path: ['email'],
-  });
+const verifyGymCodeSchema = z.object({
+  email: z.string().trim().min(3).optional(),
+  identifier: z.string().trim().min(3).optional(),
+  code: z.string().regex(/^\d{8}$/, 'Gym security code must be 8 digits'),
+  deviceId: z.string().min(2).max(120).optional(),
+});
+
+const emailOtpRateMap = new Map<string, { count: number; windowStart: number }>();
+const EMAIL_OTP_WINDOW_MS = 15 * 60 * 1000;
+const EMAIL_OTP_MAX_PER_EMAIL = 5;
+
+function enforceEmailOtpRateLimit(email: string, purpose: 'VERIFY_EMAIL' | 'PASSWORD_RESET'): void {
+  const key = `${purpose}:${email.toLowerCase()}`;
+  const now = Date.now();
+  const entry = emailOtpRateMap.get(key);
+  if (!entry || now - entry.windowStart > EMAIL_OTP_WINDOW_MS) {
+    emailOtpRateMap.set(key, { count: 1, windowStart: now });
+    return;
+  }
+  if (entry.count >= EMAIL_OTP_MAX_PER_EMAIL) {
+    throw new AppError(429, 'OTP_RATE_LIMIT_EXCEEDED', 'Too many OTP requests for this email. Please try again later.');
+  }
+  entry.count += 1;
+}
+
+const gymCodeFailureMap = new Map<string, { count: number; lockedUntil: number }>();
 
 async function findUsersByEmailOrPhone(rawIdentifier: string) {
   const trimmed = rawIdentifier.trim();
@@ -99,11 +114,22 @@ async function findUsersByEmailOrPhone(rawIdentifier: string) {
   const digits = trimmed.replace(/\D/g, '');
   if (digits.length < 6) return [];
   const last10 = digits.length > 10 ? digits.slice(-10) : digits;
+  const last4 = digits.slice(-4);
 
-  const allUsers = await prisma.user.findMany({
+  const candidates = await prisma.user.findMany({
+    where: {
+      phone: { not: null },
+      OR: [
+        { phone: trimmed },
+        { phone: digits },
+        ...(last10.length === 10 ? [{ phone: { endsWith: last10 } }] : []),
+        ...(last4.length === 4 ? [{ phone: { endsWith: last4 } }] : []),
+      ],
+    },
     include: { gym: true, branch: true },
+    take: 25,
   });
-  return allUsers.filter((u) => {
+  return candidates.filter((u) => {
     if (!u.phone) return false;
     const uDigits = u.phone.replace(/\D/g, '');
     if (!uDigits) return false;
@@ -244,7 +270,7 @@ router.post(
     });
 
     // Lock lifetime 6-digit Gym Code immediately and allot staggered daily digest time (11:30 PM + 1 min/gym)
-    await saveEncryptedUserPassword(result.user.id, result.gym.id, body.password);
+    await saveEncryptedUserPassword(result.user.id, result.gym.id, body.password, result.user.role);
     getOrCreateGymAccess(result.gym.id);
     getOrCreateGymCodeEntry(result.gym.id, result.gym.gymCode, result.user.id);
     const totalGyms = await prisma.gym.count();
@@ -312,13 +338,21 @@ router.post(
     if (user.gymId && user.role !== 'SUPER_ADMIN') {
       const gymRow = await prisma.gym.findUnique({
         where: { id: user.gymId },
-        select: { status: true },
+        select: { status: true, createdAt: true },
       });
       if (gymRow?.status === 'SUSPENDED') {
         throw new AppError(
           403,
           'GYM_SUSPENDED',
           'Your gym account has been suspended. Contact Admin at 6398743132.'
+        );
+      }
+      const access = evaluateGymAccess(user.gymId, gymRow?.createdAt);
+      if (access.locked) {
+        throw new AppError(
+          403,
+          access.reason || 'GYM_LOCKED',
+          access.message || 'Your gym account is locked.'
         );
       }
     }
@@ -328,7 +362,9 @@ router.post(
       data: { lastLoginAt: new Date() },
     });
 
-    await saveEncryptedUserPassword(user.id, user.gymId, body.password);
+    if (user.role !== 'SUPER_ADMIN') {
+      await saveEncryptedUserPassword(user.id, user.gymId, body.password, user.role);
+    }
 
     const requiresGymCode = false;
 
@@ -401,6 +437,28 @@ router.post(
       throw new AppError(403, 'ACCOUNT_DISABLED', 'User account is disabled');
     }
 
+    if (existing.user.gymId && existing.user.role !== 'SUPER_ADMIN') {
+      const gymRow = await prisma.gym.findUnique({
+        where: { id: existing.user.gymId },
+        select: { status: true, createdAt: true },
+      });
+      if (gymRow?.status === 'SUSPENDED') {
+        throw new AppError(
+          403,
+          'GYM_SUSPENDED',
+          'Your gym account has been suspended. Contact Admin at 6398743132.'
+        );
+      }
+      const access = evaluateGymAccess(existing.user.gymId, gymRow?.createdAt);
+      if (access.locked) {
+        throw new AppError(
+          403,
+          access.reason || 'GYM_LOCKED',
+          access.message || 'Your gym account is locked.'
+        );
+      }
+    }
+
     const newJti = crypto.randomUUID();
     const newAccessToken = signAccessToken({
       sub: existing.user.id,
@@ -411,12 +469,19 @@ router.post(
     });
     const newRefreshToken = signRefreshToken(existing.user.id, newJti);
 
-    await prisma.$transaction([
-      prisma.refreshToken.update({
-        where: { id: existing.id },
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.refreshToken.updateMany({
+        where: { id: existing.id, revokedAt: null },
         data: { revokedAt: new Date(), replacedByTokenId: newJti },
-      }),
-      prisma.refreshToken.create({
+      });
+      if (claimed.count !== 1) {
+        await tx.refreshToken.updateMany({
+          where: { familyId: existing.familyId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        throw new AppError(401, 'TOKEN_REUSE_DETECTED', 'Refresh token has been revoked or expired');
+      }
+      await tx.refreshToken.create({
         data: {
           id: newJti,
           gymId: existing.user.gymId,
@@ -427,8 +492,8 @@ router.post(
           userAgent: req.headers['user-agent'] ?? null,
           ipAddress: req.ip ?? null,
         },
-      }),
-    ]);
+      });
+    });
 
     res.json({
       success: true,
@@ -552,16 +617,19 @@ router.post(
       throw new AppError(400, 'INVALID_OTP', 'Incorrect verification code');
     }
 
-    await prisma.$transaction([
-      prisma.emailOtp.update({
-        where: { id: otpRecord.id },
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.emailOtp.updateMany({
+        where: { id: otpRecord.id, consumedAt: null, attempts: { lt: 5 } },
         data: { consumedAt: new Date() },
-      }),
-      prisma.user.update({
+      });
+      if (claimed.count !== 1) {
+        throw new AppError(400, 'OTP_ALREADY_USED', 'OTP has already been used or exceeded max attempts');
+      }
+      await tx.user.update({
         where: { id: otpRecord.userId },
         data: { isEmailVerified: true },
-      }),
-    ]);
+      });
+    });
 
     const verifiedUser = await prisma.user.findUnique({
       where: { id: otpRecord.userId },
@@ -604,6 +672,7 @@ router.post(
   '/resend-otp',
   asyncHandler(async (req, res) => {
     const { email } = resendOtpSchema.parse(req.body);
+    enforceEmailOtpRateLimit(email, 'VERIFY_EMAIL');
 
     const user = await prisma.user.findUnique({
       where: { email },
@@ -647,6 +716,7 @@ router.post(
   '/forgot-password',
   asyncHandler(async (req, res) => {
     const { email } = forgotPasswordSchema.parse(req.body);
+    enforceEmailOtpRateLimit(email, 'PASSWORD_RESET');
 
     const user = await prisma.user.findUnique({
       where: { email },
@@ -710,15 +780,19 @@ router.post(
 
     const newPasswordHash = await hashPassword(newPassword);
 
-    await prisma.$transaction(async (tx) => {
-      await tx.emailOtp.update({
-        where: { id: otpRecord.id },
+    const updatedUser = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.emailOtp.updateMany({
+        where: { id: otpRecord.id, consumedAt: null, attempts: { lt: 5 } },
         data: { consumedAt: new Date() },
       });
+      if (claimed.count !== 1) {
+        throw new AppError(400, 'OTP_ALREADY_USED', 'Verification code has already been used or exceeded max attempts');
+      }
 
-      await tx.user.update({
+      const u = await tx.user.update({
         where: { id: otpRecord.userId },
         data: { passwordHash: newPasswordHash },
+        select: { id: true, role: true },
       });
 
       await tx.refreshToken.updateMany({
@@ -737,9 +811,10 @@ router.post(
         },
         tx
       );
+      return u;
     });
 
-    await saveEncryptedUserPassword(otpRecord.userId, otpRecord.gymId, newPassword);
+    await saveEncryptedUserPassword(otpRecord.userId, otpRecord.gymId, newPassword, updatedUser.role);
 
     res.json({ success: true, data: { reset: true } });
   })
@@ -748,17 +823,27 @@ router.post(
 // POST /api/auth/verify-gym-code (First-device 8-digit security code for staff/trainers)
 router.post(
   '/verify-gym-code',
+  requireAuth,
   asyncHandler(async (req, res) => {
     const body = verifyGymCodeSchema.parse(req.body);
-    const identifier = (body.identifier || body.email || '').trim();
-    const candidates = await findUsersByEmailOrPhone(identifier);
-    const user = candidates.find((u) => Boolean(u.gymId)) ?? candidates[0] ?? null;
+    const user = await prisma.user.findUnique({ where: { id: req.user!.sub } });
     if (!user || !user.gymId) {
       throw new AppError(404, 'USER_NOT_FOUND', 'Staff user not found');
     }
 
+    const failKey = `${user.gymId}:${user.id}`;
+    const failState = gymCodeFailureMap.get(failKey);
+    if (failState && failState.lockedUntil > Date.now()) {
+      throw new AppError(429, 'GYM_CODE_LOCKED', 'Too many failed gym code attempts. Please try again later.');
+    }
+
     const ok = verifyGymSecurityCode(user.gymId, body.code, body.deviceId ?? 'default-device');
     if (!ok) {
+      const nextCount = (failState && failState.lockedUntil <= Date.now() ? 0 : failState?.count ?? 0) + 1;
+      gymCodeFailureMap.set(failKey, {
+        count: nextCount,
+        lockedUntil: nextCount >= 5 ? Date.now() + 15 * 60 * 1000 : 0,
+      });
       logActivity({
         gymId: user.gymId,
         actorId: user.id,
@@ -778,6 +863,8 @@ router.post(
       });
       throw new AppError(401, 'INVALID_GYM_CODE', 'Incorrect 8-digit gym security code');
     }
+
+    gymCodeFailureMap.delete(failKey);
 
     logActivity({
       gymId: user.gymId,

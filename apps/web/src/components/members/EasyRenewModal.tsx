@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Printer, MessageCircle } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { apiFetch, ApiError } from '@/lib/api';
-import { formatCurrency, formatDate } from '@/lib/format';
+import { addDaysToYmd, formatCurrency, formatDate, toIstDateInput } from '@/lib/format';
 import { useToast } from '@/components/ui/Toast';
 
 interface PlanOption {
@@ -55,14 +55,13 @@ export function EasyRenewModal({ open, onClose, member, onSuccess }: EasyRenewMo
       .then((res) => setPlans(res.plans || []))
       .catch(() => {});
 
-    // Smart start date: day after old expiry if active/future, else today
-    const today = new Date();
-    let smartStart = today.toISOString().slice(0, 10);
+    // Smart start date: day after old expiry if active/future, else today (in IST)
+    const todayYmd = toIstDateInput(new Date());
+    let smartStart = todayYmd;
     if (member?.currentEndDate) {
-      const prevEnd = new Date(member.currentEndDate);
-      if (!Number.isNaN(prevEnd.getTime()) && prevEnd >= today) {
-        prevEnd.setDate(prevEnd.getDate() + 1);
-        smartStart = prevEnd.toISOString().slice(0, 10);
+      const prevEndYmd = toIstDateInput(member.currentEndDate);
+      if (prevEndYmd && prevEndYmd >= todayYmd) {
+        smartStart = addDaysToYmd(prevEndYmd, 1) || todayYmd;
       }
     }
     setStartDate(smartStart);
@@ -76,10 +75,8 @@ export function EasyRenewModal({ open, onClose, member, onSuccess }: EasyRenewMo
 
   useEffect(() => {
     if (!selectedPlan || !startDate) return;
-    const d = new Date(startDate);
-    if (Number.isNaN(d.getTime())) return;
-    d.setDate(d.getDate() + selectedPlan.durationDays);
-    setEndDate(d.toISOString().slice(0, 10));
+    const nextEnd = addDaysToYmd(startDate, selectedPlan.durationDays);
+    if (nextEnd) setEndDate(nextEnd);
   }, [selectedPlan, startDate]);
 
   useEffect(() => {

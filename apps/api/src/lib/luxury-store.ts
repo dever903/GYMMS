@@ -23,13 +23,16 @@ let dbLuxuryPersistTimer: NodeJS.Timeout | null = null;
 
 function buildLuxuryPayload() {
   return {
-    securityCodes: Array.from(securityCodeMap.entries()).map(([k, v]) => [
-      k,
-      {
-        ...v,
-        trustedDevices: Array.from(v.trustedDevices),
-      },
-    ]),
+    securityCodes: Array.from(securityCodeMap.entries()).map(([k, v]) => {
+      const { plainCode: _omit, ...rest } = v;
+      return [
+        k,
+        {
+          ...rest,
+          trustedDevices: Array.from(v.trustedDevices),
+        },
+      ];
+    }),
     extendedSettings: Array.from(extendedSettingsMap.entries()),
     staffRecords: staffRecords.map((s) => ({
       ...s,
@@ -141,6 +144,21 @@ export function persistDevLuxuryState(): void {
         })
         .catch(() => {});
     }, 100);
+  }
+}
+
+export async function flushLuxuryStorePersist(): Promise<void> {
+  if (dbLuxuryPersistTimer) {
+    clearTimeout(dbLuxuryPersistTimer);
+    dbLuxuryPersistTimer = null;
+  }
+  if (isDbMode()) {
+    const payload = JSON.parse(JSON.stringify(buildLuxuryPayload()));
+    await prisma.systemSettingsStore.upsert({
+      where: { key: 'store:luxury' },
+      create: { key: 'store:luxury', valueJson: payload },
+      update: { valueJson: payload },
+    });
   }
 }
 
@@ -1002,6 +1020,9 @@ export function logActivity(input: Omit<ActivityLogEntry, 'id' | 'createdAt'>): 
     createdAt: new Date(),
   };
   activityLogs.unshift(entry);
+  if (activityLogs.length > 2000) {
+    activityLogs.length = 2000;
+  }
   persistDevLuxuryState();
   return entry;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
@@ -29,6 +29,7 @@ import { EmptyState, Skeleton } from '@/components/ui/Status';
 import { useToast } from '@/components/ui/Toast';
 import { apiFetch, ApiError } from '@/lib/api';
 import { AboutAdminEditor } from '@/components/site/AboutAdminEditor';
+import { safeHttpUrl } from '@/components/site/LuxurySiteFooter';
 import { LOGO_ASPECT_OPTIONS, PhotoUploadCropper } from '@/components/site/PhotoUploadCropper';
 import {
   FONT_PAIR_MAP,
@@ -176,6 +177,7 @@ export default function WebsiteBuilderPage() {
   const [draft, setDraft] = useState<any>(null);
   const [undoDraft, setUndoDraft] = useState<any>(null);
   const [hasUnsaved, setHasUnsaved] = useState(false);
+  const draftVersionRef = useRef(0);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
@@ -307,9 +309,6 @@ export default function WebsiteBuilderPage() {
       if (res.websiteFeatures?.wbTemplates === false) {
         setStep((prev) => (prev === 'template' ? 'theme' : prev));
       }
-      if (res.gymCode && !publishGymCode) {
-        setPublishGymCode('');
-      }
       setIsPublished(Boolean(res.config?.isPublished));
       setEditUnlockedAfterPublish(Boolean(res.config?.editUnlockedAfterPublish));
       setPublishedAt(res.config?.publishedAt ?? null);
@@ -345,21 +344,26 @@ export default function WebsiteBuilderPage() {
     setDraft((prev: any) => {
       if (!prev) return prev;
       setUndoDraft(prev);
+      draftVersionRef.current += 1;
       setHasUnsaved(true);
       return updater(prev);
     });
   };
 
-  const handleSaveDraft = useCallback(async (silent = false) => {
-    if (!draft) return;
+  const handleSaveDraft = useCallback(async (silent = false): Promise<boolean> => {
+    if (!draft) return false;
+    const versionAtStart = draftVersionRef.current;
     setSaving(true);
     try {
       await apiFetch('/website/draft', {
         method: 'PUT',
         body: JSON.stringify({ ...draft, customDomain: customDomain.trim() || null }),
       });
-      setHasUnsaved(false);
+      if (draftVersionRef.current === versionAtStart) {
+        setHasUnsaved(false);
+      }
       if (!silent) toast({ title: 'Draft saved', variant: 'success' });
+      return true;
     } catch (err) {
       if (!silent) {
         toast({
@@ -368,6 +372,7 @@ export default function WebsiteBuilderPage() {
           variant: 'error',
         });
       }
+      return false;
     } finally {
       setSaving(false);
     }
@@ -393,9 +398,26 @@ export default function WebsiteBuilderPage() {
       });
       return;
     }
+    if (isPublished && assignedGymCode && code !== assignedGymCode) {
+      setStep('publish');
+      toast({
+        title: 'Confirm your 6-digit Gym Code',
+        description: 'Re-enter the assigned 6-digit Gym Code in 9. Publish to confirm republish.',
+        variant: 'error',
+      });
+      return;
+    }
     setPublishing(true);
     try {
-      await handleSaveDraft(true);
+      const saved = await handleSaveDraft(true);
+      if (!saved) {
+        toast({
+          title: 'Publish aborted',
+          description: 'Could not save your latest draft changes. Please try again.',
+          variant: 'error',
+        });
+        return;
+      }
       const res = await apiFetch<{ config: any; publicUrl: string }>('/website/publish', {
         method: 'POST',
         body: JSON.stringify(/^\d{6}$/.test(code) ? { gymCode: code } : {}),
@@ -451,7 +473,7 @@ export default function WebsiteBuilderPage() {
         email: draft.contact?.email || '',
       },
       websiteConfig: {
-        templateId: draft.templateId || 'dark-athletic',
+        templateId: draft.templateId || 'agency-pro',
         theme: draft.theme,
         pages: draft.pages || { home: true, machines: true, gallery: true, about: true, contact: true },
         homeSections: draft.homeSections || [],
@@ -514,6 +536,7 @@ export default function WebsiteBuilderPage() {
     setDraft((prev: any) => {
       if (!prev) return prev;
       const existing = prev.hero?.layout?.[el] || { x: 0, y: 0, scale: 1, rotate: 0 };
+      draftVersionRef.current += 1;
       setHasUnsaved(true);
       return {
         ...prev,
@@ -585,22 +608,6 @@ export default function WebsiteBuilderPage() {
               Website Builder {gymName ? `· ${gymName}` : ''}
             </h1>
             <p className="truncate text-[11px] text-[#8996AD]">Drag any hero element with mouse or use sliders to resize &amp; move</p>
-            {!isLocked && (
-              <div className="sticky bottom-2 z-20 flex items-center justify-between gap-2 rounded-xl border border-[#ffc8dd]/30 bg-[#151F35]/95 px-3 py-2.5 backdrop-blur-md shadow-lg">
-                <span className="text-[11px] text-[#8996AD]">
-                  {hasUnsaved ? 'You have unsaved edits' : 'All changes saved'}
-                </span>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => handleSaveDraft(false)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#ffc8dd] px-3.5 py-1.5 text-xs font-bold text-[#0A1020] hover:opacity-95 disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>{saving ? 'Saving...' : 'Save Changes'}</span>
-                </button>
-              </div>
-            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -613,7 +620,9 @@ export default function WebsiteBuilderPage() {
             <button
               type="button"
               onClick={() => {
+                draftVersionRef.current += 1;
                 setDraft(undoDraft);
+                setHasUnsaved(true);
                 setUndoDraft(null);
                 toast({ title: 'Undid last change', variant: 'info' });
               }}
@@ -1883,7 +1892,7 @@ export default function WebsiteBuilderPage() {
                   </div>
 
                   <div className="max-h-72 overflow-y-auto space-y-2">
-                    {filteredMachines.map((m, idx) => (
+                    {filteredMachines.map((m) => (
                       <div key={m.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] px-3 py-2">
                         <div className="flex items-center gap-3 min-w-0">
                           {m.image ? (
@@ -1929,12 +1938,24 @@ export default function WebsiteBuilderPage() {
                             type="button"
                             disabled={isLocked}
                             onClick={async () => {
-                              const reordered = moveArrayItem(machines, idx, -1);
+                              const actualIdx = machines.findIndex((x) => x.id === m.id);
+                              if (actualIdx <= 0) return;
+                              const prevMachines = machines;
+                              const reordered = moveArrayItem(machines, actualIdx, -1);
                               setMachines(reordered);
-                              await apiFetch('/website/machines/reorder', {
-                                method: 'PUT',
-                                body: JSON.stringify({ orderedIds: reordered.map((x) => x.id) }),
-                              });
+                              try {
+                                await apiFetch('/website/machines/reorder', {
+                                  method: 'PUT',
+                                  body: JSON.stringify({ orderedIds: reordered.map((x) => x.id) }),
+                                });
+                              } catch (err) {
+                                setMachines(prevMachines);
+                                toast({
+                                  title: 'Failed to reorder machines',
+                                  description: err instanceof ApiError ? err.message : undefined,
+                                  variant: 'error',
+                                });
+                              }
                             }}
                             className="p-1 text-[#8996AD] disabled:opacity-40"
                           >
@@ -2149,7 +2170,7 @@ export default function WebsiteBuilderPage() {
                     />
                     <a
                       href={
-                        draft.socialLinks?.mapsUrl ||
+                        safeHttpUrl(draft.socialLinks?.mapsUrl) ||
                         `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(draft.contact.address || gymName || 'gym')}`
                       }
                       target="_blank"
@@ -2266,12 +2287,20 @@ export default function WebsiteBuilderPage() {
                       type="button"
                       onClick={async () => {
                         if (!customDomain.trim()) return;
-                        await apiFetch('/website/verify-domain', {
-                          method: 'POST',
-                          body: JSON.stringify({ domain: customDomain.trim() }),
-                        });
-                        setDomainVerified(true);
-                        toast({ title: 'Domain verified', variant: 'success' });
+                        try {
+                          await apiFetch('/website/verify-domain', {
+                            method: 'POST',
+                            body: JSON.stringify({ domain: customDomain.trim() }),
+                          });
+                          setDomainVerified(true);
+                          toast({ title: 'Domain verified', variant: 'success' });
+                        } catch (err) {
+                          toast({
+                            title: 'Domain verification failed',
+                            description: err instanceof ApiError ? err.message : undefined,
+                            variant: 'error',
+                          });
+                        }
                       }}
                       className="rounded-lg bg-[#D1F568] px-3 py-2 font-semibold text-[#0A1020]"
                     >
@@ -2468,10 +2497,18 @@ export default function WebsiteBuilderPage() {
         onConfirm={async () => {
           if (!deleteMachineTarget) return;
           const target = deleteMachineTarget;
-          await apiFetch(`/website/machines/${target.id}`, { method: 'DELETE' });
-          setMachines((prev) => prev.filter((m) => m.id !== target.id));
-          setDeleteMachineTarget(null);
-          toast({ title: `Deleted ${target.name}`, variant: 'info' });
+          try {
+            await apiFetch(`/website/machines/${target.id}`, { method: 'DELETE' });
+            setMachines((prev) => prev.filter((m) => m.id !== target.id));
+            setDeleteMachineTarget(null);
+            toast({ title: `Deleted ${target.name}`, variant: 'info' });
+          } catch (err) {
+            toast({
+              title: 'Failed to delete machine',
+              description: err instanceof ApiError ? err.message : undefined,
+              variant: 'error',
+            });
+          }
         }}
         title="Delete machine"
         description={deleteMachineTarget ? `Remove "${deleteMachineTarget.name}" from your gym website?` : ''}
@@ -2554,19 +2591,27 @@ export default function WebsiteBuilderPage() {
               <button
                 type="button"
                 onClick={async () => {
-                  const res = await apiFetch<{ machine: PublicMachineItem }>(`/website/machines/${editMachineTarget.id}`, {
-                    method: 'PUT',
-                    body: JSON.stringify({
-                      name: editMachineTarget.name,
-                      category: editMachineTarget.category,
-                      muscleGroup: editMachineTarget.muscleGroup,
-                      description: editMachineTarget.description,
-                      image: editMachineTarget.image,
-                    }),
-                  });
-                  setMachines((prev) => prev.map((x) => (x.id === res.machine.id ? res.machine : x)));
-                  setEditMachineTarget(null);
-                  toast({ title: 'Machine updated', variant: 'success' });
+                  try {
+                    const res = await apiFetch<{ machine: PublicMachineItem }>(`/website/machines/${editMachineTarget.id}`, {
+                      method: 'PUT',
+                      body: JSON.stringify({
+                        name: editMachineTarget.name,
+                        category: editMachineTarget.category,
+                        muscleGroup: editMachineTarget.muscleGroup,
+                        description: editMachineTarget.description,
+                        image: editMachineTarget.image,
+                      }),
+                    });
+                    setMachines((prev) => prev.map((x) => (x.id === res.machine.id ? res.machine : x)));
+                    setEditMachineTarget(null);
+                    toast({ title: 'Machine updated', variant: 'success' });
+                  } catch (err) {
+                    toast({
+                      title: 'Failed to update machine',
+                      description: err instanceof ApiError ? err.message : undefined,
+                      variant: 'error',
+                    });
+                  }
                 }}
                 className="rounded-lg bg-[#D1F568] px-4 py-1.5 font-semibold text-[#0A1020]"
               >

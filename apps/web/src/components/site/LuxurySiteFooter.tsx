@@ -17,6 +17,21 @@ import {
 import type { PublicTimingItem, SiteData, WebsitePageKey } from '@/lib/website-types';
 import './luxury-chrome.css';
 
+export function safeHttpUrl(url?: string | null): string | undefined {
+  const trimmed = url?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('#')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 // TODO: Update these fallback constants or set real values in Website Builder -> 7. Contact & Timings
 export const DEFAULT_PHONE = '+91 98765 43210';
 export const DEFAULT_EMAIL = 'hello@royalfitness.in';
@@ -141,7 +156,7 @@ export default function LuxurySiteFooter({
   const phone = contact.phone?.trim() || '';
   const email = contact.email?.trim() || '';
   const address = contact.address?.trim() || '';
-  const mapsUrl = socialLinks.mapsUrl?.trim() || (address ? `https://maps.google.com/?q=${encodeURIComponent(address)}` : '');
+  const mapsUrl = safeHttpUrl(socialLinks.mapsUrl) || (address ? `https://maps.google.com/?q=${encodeURIComponent(address)}` : '');
   const normalizedTimings = useMemo(() => normalizeTimings(timings), [timings]);
 
   useEffect(() => {
@@ -237,24 +252,26 @@ export default function LuxurySiteFooter({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - scrollPct);
 
+  const whatsappHref =
+    safeHttpUrl(socialLinks.whatsapp) ||
+    (phone ? `https://wa.me/${phone.replace(/\D/g, '')}` : '');
+
   const socials = [
     {
       name: 'Instagram',
-      href: socialLinks.instagram?.trim() || 'https://instagram.com',
+      href: safeHttpUrl(socialLinks.instagram) || 'https://instagram.com',
       icon: Instagram,
     },
     {
       name: 'YouTube',
-      href: socialLinks.youtube?.trim() || 'https://youtube.com',
+      href: safeHttpUrl(socialLinks.youtube) || 'https://youtube.com',
       icon: Youtube,
     },
-    ...(socialLinks.whatsapp?.trim() || phone
+    ...(whatsappHref
       ? [
           {
             name: 'WhatsApp',
-            href:
-              socialLinks.whatsapp?.trim() ||
-              `https://wa.me/${phone.replace(/\D/g, '')}`,
+            href: whatsappHref,
             icon: MessageCircle,
           },
         ]

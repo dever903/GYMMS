@@ -68,8 +68,9 @@ export function hasModulePermission(
   if (!user) return false;
   if (user.role === 'SUPER_ADMIN' || user.role === 'GYM_OWNER') return true;
   if (user.role === 'MEMBER') return false;
-  const mod = user.permissions?.modules?.[module];
-  if (mod) return Boolean(mod[action]);
+  if (user.permissions?.modules) {
+    return Boolean(user.permissions.modules[module]?.[action]);
+  }
   // Fallback if no custom matrix was attached
   return action === 'view';
 }
@@ -182,7 +183,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setSession = useCallback(
     (accessToken: string, refreshToken?: string | null, nextUser?: AuthUser | null) => {
       setStoredTokens(accessToken, refreshToken);
-      if (nextUser) setUser(nextUser);
+      if (nextUser) {
+        setUser(nextUser);
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem(USER_CACHE_KEY);
+          sessionStorage.setItem(USER_CACHE_KEY, JSON.stringify(nextUser));
+        }
+      } else if (nextUser === null) {
+        setUser(null);
+        if (typeof window !== 'undefined') {
+          sessionStorage.removeItem(USER_CACHE_KEY);
+          localStorage.removeItem(USER_CACHE_KEY);
+        }
+      }
     },
     []
   );

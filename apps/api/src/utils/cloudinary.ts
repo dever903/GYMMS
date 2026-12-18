@@ -76,6 +76,7 @@ export async function uploadBase64ToCloudinary(
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: form.toString(),
+    signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');

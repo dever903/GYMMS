@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import express, { Request } from 'express';
 import { z } from 'zod';
 import {
@@ -13,7 +12,6 @@ import { getExtendedSettings, listSpendEntries, updateExtendedSettings } from '.
 import { resolveIstDateRange } from './utils/ist-date';
 import { prisma } from './lib/prisma';
 import { requireAuth, requireModulePermission, requireRole, requireTenant } from './middleware/auth';
-import { verifyPassword } from './utils/password';
 import {
   apiRateLimiter,
   corsMiddleware,
@@ -209,8 +207,7 @@ app.put(
 app.get(
   '/api/settings/backups',
   requireAuth,
-  requireTenant,
-  requireModulePermission('settings', 'view', ['SUPER_ADMIN', 'GYM_OWNER']),
+  requireRole('SUPER_ADMIN'),
   asyncHandler(async (_req, res) => {
     const info = listBackups();
     res.json({
@@ -237,8 +234,7 @@ app.post(
 app.get(
   '/api/settings/backups/:filename/download',
   requireAuth,
-  requireTenant,
-  requireModulePermission('settings', 'view', ['SUPER_ADMIN', 'GYM_OWNER']),
+  requireRole('SUPER_ADMIN'),
   asyncHandler(async (req, res) => {
     const filePath = resolveSafeBackupPath(String(req.params.filename));
     if (!filePath) throw new AppError(404, 'BACKUP_NOT_FOUND', 'Backup file not found');
@@ -251,8 +247,10 @@ app.get(
   requireAuth,
   requireTenant,
   requireModulePermission('settings', 'view', ['SUPER_ADMIN', 'GYM_OWNER']),
-  asyncHandler(async (_req, res) => {
-    const snapshot = await collectFullSnapshot();
+  asyncHandler(async (req, res) => {
+    const gymId = req.tenantGymId;
+    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
+    const snapshot = await collectFullSnapshot(gymId);
     res.setHeader('Content-Disposition', `attachment; filename="gym-export-${new Date().toISOString().slice(0, 10)}.json"`);
     res.json({ success: true, data: snapshot });
   })
@@ -261,39 +259,13 @@ app.get(
 app.post(
   '/api/settings/backups/restore',
   requireAuth,
-  requireTenant,
-  requireRole('SUPER_ADMIN', 'GYM_OWNER'),
-  asyncHandler(async (req, res) => {
-    const schema = z.object({
-      filename: z.string().min(1),
-      adminPassword: z.string().min(1),
-      confirmText: z.string().min(1),
-    });
-    const body = schema.parse(req.body);
-    if (body.confirmText.trim().toUpperCase() !== 'RESTORE') {
-      throw new AppError(400, 'CONFIRMATION_REQUIRED', 'Type RESTORE to confirm restoring from backup');
-    }
-
-    const adminUser = await prisma.user.findUnique({ where: { id: req.user!.sub } });
-    if (!adminUser || !(await verifyPassword(body.adminPassword, adminUser.passwordHash))) {
-      throw new AppError(401, 'INVALID_PASSWORD', 'Incorrect admin password');
-    }
-
-    const filePath = resolveSafeBackupPath(body.filename);
-    if (!filePath) throw new AppError(404, 'BACKUP_NOT_FOUND', 'Backup file not found');
-
-    const preBackup = await createBackupSnapshot('pre-restore');
-    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-
-    res.json({
-      success: true,
-      data: {
-        verified: true,
-        preRestoreBackup: preBackup.filename,
-        restoredFrom: body.filename,
-        snapshotTimestamp: raw?.exportedAt ?? null,
-      },
-    });
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(async (_req, _res) => {
+    throw new AppError(
+      501,
+      'NOT_IMPLEMENTED',
+      'Automated database restore from backup is not implemented; contact platform operations.'
+    );
   })
 );
 

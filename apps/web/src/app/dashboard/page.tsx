@@ -103,8 +103,12 @@ export default function DashboardPage() {
 
         const [moneyRes, membersRes, sumRes, expRes, expdRes, enqRes, plansRes] =
           await Promise.all([
-            apiFetch<MoneyDashboardData>(`/dashboard/money?${qs}`),
-            apiFetch<MembersDashboardData>(`/dashboard/members-tab?${qs}`),
+            canViewMoney
+              ? apiFetch<MoneyDashboardData>(`/dashboard/money?${qs}`)
+              : Promise.resolve(null),
+            canViewMembers
+              ? apiFetch<MembersDashboardData>(`/dashboard/members-tab?${qs}`)
+              : Promise.resolve(null),
             apiFetch<DashboardSummaryResponse>(`/dashboard/summary?collectionPeriod=month`),
             apiFetch<{ expiringToday: ExpiringMemberItem[]; expiringSoon: ExpiringMemberItem[] }>(
               `/dashboard/members/expiring?days=${settings.expiringSoonDays}`
@@ -144,7 +148,16 @@ export default function DashboardPage() {
         if (!silent) setLoading(false);
       }
     },
-    [dateRange.from, dateRange.to, dateRange.compare, settings.expiringSoonDays, settings.expiredLookbackDays]
+    [
+      dateRange.preset,
+      dateRange.from,
+      dateRange.to,
+      dateRange.compare,
+      settings.expiringSoonDays,
+      settings.expiredLookbackDays,
+      canViewMoney,
+      canViewMembers,
+    ]
   );
 
   useEffect(() => {

@@ -283,9 +283,14 @@ export function AppShell({
   const currentNavItem = NAV_ITEMS.find(
     (item) => pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`))
   );
-  const routeBlocked =
+  const roleBlocked = Boolean(
+    user?.role && currentNavItem?.roles && !currentNavItem.roles.includes(user.role)
+  );
+  const moduleBlocked =
     Boolean(isStaffWithMatrix && currentNavItem?.permissionModule) &&
     !canViewModule(currentNavItem?.permissionModule);
+  const routeBlocked = roleBlocked || moduleBlocked;
+  const canAccessSettings = visibleNav.some((item) => item.href === '/settings');
   const hidePhone = Boolean(user?.permissions?.restrictions?.hidePhone);
 
   const displayName = user?.fullName || user?.name || user?.email || (loading ? '' : 'Account');
@@ -307,7 +312,7 @@ export function AppShell({
       }
       return res;
     },
-    enabled: Boolean(user),
+    enabled: Boolean(user && user.role !== 'MEMBER' && user.role !== 'SUPER_ADMIN'),
     staleTime: 60 * 1000,
   });
 
@@ -700,17 +705,19 @@ export function AppShell({
                     <p className="truncate text-sm font-medium text-[#CDB4DB]">{displayName}</p>
                     <p className="truncate text-xs text-[#8996AD]">{roleLabel}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileOpen(false);
-                      router.push('/settings');
-                    }}
-                    className="flex w-full items-center gap-2 px-3.5 py-2 text-sm text-[#CDB4DB] hover:bg-[#CDB4DB]/[0.06]"
-                  >
-                    <UserIcon className="h-4 w-4 text-[#8996AD]" strokeWidth={1.5} />
-                    <span>Workspace settings</span>
-                  </button>
+                  {canAccessSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        router.push('/settings');
+                      }}
+                      className="flex w-full items-center gap-2 px-3.5 py-2 text-sm text-[#CDB4DB] hover:bg-[#CDB4DB]/[0.06]"
+                    >
+                      <UserIcon className="h-4 w-4 text-[#8996AD]" strokeWidth={1.5} />
+                      <span>Workspace settings</span>
+                    </button>
+                  )}
                   {onOpenSettings && (
                     <button
                       type="button"

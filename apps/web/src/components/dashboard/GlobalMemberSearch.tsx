@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { MemberSearchResult } from '@/types/dashboard';
 import { StatusBadge } from '@/components/ui/Status';
@@ -27,6 +28,9 @@ export function GlobalMemberSearch({
   onQuickRenew,
   onQuickCollectDue,
 }: GlobalMemberSearchProps) {
+  const { user } = useAuth();
+  const hidePhone = Boolean(user?.permissions?.restrictions?.hidePhone);
+  const hideDues = Boolean(user?.permissions?.restrictions?.hideDues);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MemberSearchResult[]>([]);
   const [open, setOpen] = useState(false);
@@ -161,13 +165,13 @@ export function GlobalMemberSearch({
                             <StatusBadge status={m.status} />
                           </div>
                           <p className="truncate text-xs text-[#8996AD] dark:text-[#8996AD] tabular-nums">
-                            {m.memberCode} · {m.phone}
+                            {m.memberCode}{!hidePhone ? ` · ${m.phone}` : ''}
                             {m.planName ? ` · ${m.planName}` : ''}
                             {m.endDate ? ` (Ends ${formatDate(m.endDate)})` : ''}
                           </p>
                         </div>
                       </Link>
-                      {dueAmt > 0 && (
+                      {!hideDues && dueAmt > 0 && (
                         <span className="shrink-0 text-xs font-medium text-amber-600 dark:text-amber-400 tabular-nums">
                           Due {formatCurrency(dueAmt)}
                         </span>
@@ -196,7 +200,7 @@ export function GlobalMemberSearch({
                           <span>Renew</span>
                         </button>
                       )}
-                      {onQuickCollectDue && dueAmt > 0 && (
+                      {!hideDues && onQuickCollectDue && dueAmt > 0 && (
                         <button
                           type="button"
                           onClick={() => {
@@ -217,22 +221,26 @@ export function GlobalMemberSearch({
                         <Pencil className="h-3 w-3" strokeWidth={1.5} />
                         <span>Edit</span>
                       </Link>
-                      <a
-                        href={`tel:${m.phone}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#151F35] px-2 py-1 text-xs font-medium text-[#CDB4DB] dark:text-[#F4F7FF]"
-                      >
-                        <Phone className="h-3 w-3" strokeWidth={1.5} />
-                        <span>Call</span>
-                      </a>
-                      <a
-                        href={`https://wa.me/${whatsappPhone}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
-                      >
-                        <MessageCircle className="h-3 w-3" strokeWidth={1.5} />
-                        <span>WhatsApp</span>
-                      </a>
+                      {!hidePhone && (
+                        <>
+                          <a
+                            href={`tel:${m.phone}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#151F35] px-2 py-1 text-xs font-medium text-[#CDB4DB] dark:text-[#F4F7FF]"
+                          >
+                            <Phone className="h-3 w-3" strokeWidth={1.5} />
+                            <span>Call</span>
+                          </a>
+                          <a
+                            href={`https://wa.me/${whatsappPhone}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                          >
+                            <MessageCircle className="h-3 w-3" strokeWidth={1.5} />
+                            <span>WhatsApp</span>
+                          </a>
+                        </>
+                      )}
                     </div>
                   </div>
                 );

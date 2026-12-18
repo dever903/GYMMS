@@ -36,6 +36,9 @@ export default function RunningMembersPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const canEdit = hasModulePermission(user, 'members', 'edit');
+  const canExport = hasModulePermission(user, 'members', 'export');
+  const hidePhone = Boolean(user?.permissions?.restrictions?.hidePhone);
+  const hideDues = Boolean(user?.permissions?.restrictions?.hideDues);
 
   const [search, setSearch] = useState('');
   const [previewPhoto, setPreviewPhoto] = useState<{ src: string; name: string; subtitle?: string } | null>(null);
@@ -106,7 +109,7 @@ export default function RunningMembersPage() {
     return (
       m.fullName.toLowerCase().includes(q) ||
       m.memberCode.toLowerCase().includes(q) ||
-      m.phone.toLowerCase().includes(q) ||
+      (!hidePhone && m.phone.toLowerCase().includes(q)) ||
       m.planName.toLowerCase().includes(q)
     );
   });
@@ -117,39 +120,41 @@ export default function RunningMembersPage() {
       subtitle="Active paid memberships with plan start and end dates"
       actions={
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              const rows = filtered.map((m) => [
-                m.memberCode,
-                m.fullName,
-                m.phone,
-                m.planName,
-                formatDate(m.startDate),
-                formatDate(m.endDate),
-                String(m.daysLeft),
-                String(m.paidAmount),
-                String(m.dueAmount),
-              ]);
-              const csv = [
-                ['Member ID', 'Name', 'Phone', 'Plan', 'Start Date', 'End Date', 'Days Left', 'Paid', 'Due'],
-                ...rows,
-              ]
-                .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
-                .join('\n');
-              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `currently-running-${new Date().toISOString().slice(0, 10)}.csv`;
-              a.click();
-              URL.revokeObjectURL(url);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Download CSV</span>
-          </button>
+          {canExport && (
+            <button
+              type="button"
+              onClick={() => {
+                const rows = filtered.map((m) => [
+                  m.memberCode,
+                  m.fullName,
+                  hidePhone ? 'Hidden' : m.phone,
+                  m.planName,
+                  formatDate(m.startDate),
+                  formatDate(m.endDate),
+                  String(m.daysLeft),
+                  String(m.paidAmount),
+                  hideDues ? '' : String(m.dueAmount),
+                ]);
+                const csv = [
+                  ['Member ID', 'Name', 'Phone', 'Plan', 'Start Date', 'End Date', 'Days Left', 'Paid', 'Due'],
+                  ...rows,
+                ]
+                  .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+                  .join('\n');
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `currently-running-${new Date().toISOString().slice(0, 10)}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Download CSV</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => loadData()}
@@ -228,7 +233,7 @@ export default function RunningMembersPage() {
                               {m.fullName}
                             </Link>
                             <p className="font-mono text-xs text-[#8996AD]">
-                              {m.memberCode} · {m.phone}
+                              {m.memberCode}{!hidePhone ? ` · ${m.phone}` : ''}
                             </p>
                           </div>
                         </div>
@@ -243,7 +248,7 @@ export default function RunningMembersPage() {
                       </td>
                       <td className="px-4 py-3 text-xs tabular-nums">
                         <span className="text-emerald-400 font-medium">{formatCurrency(m.paidAmount)}</span>
-                        {m.dueAmount > 0 && (
+                        {!hideDues && m.dueAmount > 0 && (
                           <span className="ml-2 text-amber-300">Due {formatCurrency(m.dueAmount)}</span>
                         )}
                       </td>

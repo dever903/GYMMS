@@ -30,6 +30,7 @@ import {
   diffIstDays,
   getBirthdayMatch,
   getCollectionPeriodRange,
+  getIstDateParts,
   getIstDayBounds,
   getIstExpiryWindows,
   resolveIstDateRange,
@@ -37,6 +38,32 @@ import {
 import { classifyMember, isLongInactive } from '../utils/member-classification';
 import { addDays, DateFilterPreset, resolveDateRange } from '../utils/membership';
 import { sendTransactionalEmail } from '../utils/otp';
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getIstMonthRef(now: Date, monthsBack: number, includeYear = false): {
+  year: number;
+  month: number;
+  label: string;
+} {
+  const ist = getIstDateParts(now);
+  const totalMonths = ist.year * 12 + (ist.month - 1) - monthsBack;
+  const year = Math.floor(totalMonths / 12);
+  const month = (totalMonths % 12) + 1;
+  const label = new Date(Date.UTC(year, month - 1, 1)).toLocaleString('en-US', {
+    month: 'short',
+    ...(includeYear ? { year: '2-digit' as const } : {}),
+    timeZone: 'UTC',
+  });
+  return { year, month, label };
+}
 
 const router = Router();
 router.use(requireAuth);
@@ -58,9 +85,10 @@ router.get(
     const now = new Date();
     const { from, to } = resolveDateRange(filter, customFrom, customTo, now);
 
-    const startOfToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
-    const endOfToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999));
-    const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
+    const todayBounds = getIstDayBounds(now);
+    const startOfToday = todayBounds.start;
+    const endOfToday = todayBounds.end;
+    const startOfMonth = resolveIstDateRange({ preset: 'this_month' }, now).from;
     const sevenDaysAhead = addDays(endOfToday, 7);
 
     const branchFilter = branchId ? { branchId } : {};
@@ -591,26 +619,37 @@ router.get(
       modeMap.set(p.method, entry);
     }
 
-    // Monthly new vs expired (last 4 months)
+    // Monthly new vs expired (last 4 months, IST)
     const newVsExpiredByMonth: Array<{ month: string; newMembers: number; expiredMembers: number }> = [];
     for (let mOffset = 3; mOffset >= 0; mOffset--) {
-      const d = new Date(now.getUTCFullYear(), now.getUTCMonth() - mOffset, 1);
-      const label = d.toLocaleString('en-US', { month: 'short' });
-      const newCount = allMembers.filter(
-        (m) => m.joinedAt.getUTCMonth() === d.getUTCMonth() && m.joinedAt.getUTCFullYear() === d.getUTCFullYear()
-      ).length;
-      const expCount = expiredMemberships.filter(
-        (ms) => ms.endDate.getUTCMonth() === d.getUTCMonth() && ms.endDate.getUTCFullYear() === d.getUTCFullYear()
-      ).length;
+      const { year, month, label } = getIstMonthRef(now, mOffset);
+      const newCount = allMembers.filter((m) => {
+        const p = getIstDateParts(m.joinedAt);
+        return p.month === month && p.year === year;
+      }).length;
+      const expCount = expiredMemberships.filter((ms) => {
+        const p = getIstDateParts(ms.endDate);
+        return p.month === month && p.year === year;
+      }).length;
       newVsExpiredByMonth.push({ month: label, newMembers: newCount, expiredMembers: expCount });
     }
 
     // Expenses vs Income
     const gymExpenses = listExpenses(gymId, colRange.from, colRange.to);
-    const totalExpenses = gymExpenses.reduce((s, e) => s + e.amount, 0);
+    const spendEntries = listSpendEntries(gymId, colRange.from, colRange.to);
+    const totalExpenses =
+      spendEntries.length > 0
+        ? spendEntries.reduce((s, e) => s + e.amount, 0)
+        : gymExpenses.reduce((s, e) => s + e.amount, 0);
     const expenseBreakdownMap = new Map<string, number>();
-    for (const e of gymExpenses) {
-      expenseBreakdownMap.set(e.category, (expenseBreakdownMap.get(e.category) ?? 0) + e.amount);
+    if (spendEntries.length > 0) {
+      for (const e of spendEntries) {
+        expenseBreakdownMap.set(e.categoryName, (expenseBreakdownMap.get(e.categoryName) ?? 0) + e.amount);
+      }
+    } else {
+      for (const e of gymExpenses) {
+        expenseBreakdownMap.set(e.category, (expenseBreakdownMap.get(e.category) ?? 0) + e.amount);
+      }
     }
 
     // RBAC financial redaction for TRAINER
@@ -1291,7 +1330,7 @@ router.get(
       0
     );
     const spendingAmount = rangeSpends.reduce((s, e) => s + e.amount, 0);
-    const netProfitAmount = totalAllTimeCollection - totalAllTimeSpending;
+    const netProfitAmount = collectionAmount - spendingAmount;
 
     let prevCollection: number | null = null;
     let prevSpending: number | null = null;
@@ -1459,16 +1498,21 @@ router.get(
       });
     }
 
-    // Monthly Report (last 6 months)
+    // Monthly Report (last 6 months, IST)
     const monthlyReport: Array<{ month: string; collection: number; spending: number; netProfit: number }> = [];
     for (let m = 5; m >= 0; m--) {
-      const d = new Date(now.getUTCFullYear(), now.getUTCMonth() - m, 1);
-      const label = d.toLocaleString('en-US', { month: 'short', year: '2-digit' });
+      const { year, month, label } = getIstMonthRef(now, m, true);
       const col = allPayments
-        .filter((p) => p.paidAt.getUTCMonth() === d.getUTCMonth() && p.paidAt.getUTCFullYear() === d.getUTCFullYear())
+        .filter((p) => {
+          const pt = getIstDateParts(p.paidAt);
+          return pt.month === month && pt.year === year;
+        })
         .reduce((s, p) => s + Number(p.amount), 0);
       const spd = allSpends
-        .filter((s) => s.date.getUTCMonth() === d.getUTCMonth() && s.date.getUTCFullYear() === d.getUTCFullYear())
+        .filter((s) => {
+          const st = getIstDateParts(s.date);
+          return st.month === month && st.year === year;
+        })
         .reduce((s, e) => s + e.amount, 0);
       monthlyReport.push({
         month: label,
@@ -1486,7 +1530,7 @@ router.get(
         kpis: {
           totalCollection: Math.round(totalAllTimeCollection),
           collection: {
-            amount: Math.round(totalAllTimeCollection),
+            amount: Math.round(collectionAmount),
             rangeAmount: Math.round(collectionAmount),
             totalCollection: Math.round(totalAllTimeCollection),
             prevAmount: prevCollection !== null ? Math.round(prevCollection) : null,
@@ -1494,7 +1538,7 @@ router.get(
             sparkline: collectionVsSpendingTrend.slice(-7).map((r) => r.collection),
           },
           spending: {
-            amount: Math.round(totalAllTimeSpending),
+            amount: Math.round(spendingAmount),
             rangeAmount: Math.round(spendingAmount),
             prevAmount: prevSpending !== null ? Math.round(prevSpending) : null,
             changePct: pct(spendingAmount, prevSpending),
@@ -1655,15 +1699,15 @@ router.get(
       .filter((x) => x.c.isActive && x.c.latestMembership)
       .map((x) => x.c.latestMembership!);
 
-    // Member Growth Trend (last 6 months - always non-empty label & count)
+    // Member Growth Trend (last 6 months, IST - always non-empty label & count)
     const memberGrowthTrend: Array<{ label: string; month: string; joined: number; count: number; cumulative: number }> = [];
     let running = Math.max(0, totalMembers - 24);
     for (let m = 5; m >= 0; m--) {
-      const d = new Date(now.getUTCFullYear(), now.getUTCMonth() - m, 1);
-      const label = d.toLocaleString('en-US', { month: 'short' });
-      const joined = allMembers.filter(
-        (mem) => mem.joinedAt.getUTCMonth() === d.getUTCMonth() && mem.joinedAt.getUTCFullYear() === d.getUTCFullYear()
-      ).length;
+      const { year, month, label } = getIstMonthRef(now, m);
+      const joined = allMembers.filter((mem) => {
+        const p = getIstDateParts(mem.joinedAt);
+        return p.month === month && p.year === year;
+      }).length;
       running += joined;
       memberGrowthTrend.push({ label, month: label, joined, count: running, cumulative: running });
     }
@@ -1790,7 +1834,7 @@ router.get(
       title = 'Total Collection';
       if (!restricted) {
         const payments = await prisma.payment.findMany({
-          where: { gymId, status: 'COMPLETED' },
+          where: { gymId, status: 'COMPLETED', paidAt: { gte: range.from, lte: range.to } },
           orderBy: { paidAt: 'desc' },
           include: {
             member: { select: { id: true, fullName: true, memberCode: true, phone: true } },
@@ -1824,7 +1868,7 @@ router.get(
     } else if (metric === 'spending') {
       title = 'Total Spending';
       if (!restricted) {
-        const spends = listSpendEntries(gymId);
+        const spends = listSpendEntries(gymId, range.from, range.to);
         rows = spends.map((s) => ({
           id: s.id,
           category: s.categoryName,
@@ -1851,11 +1895,11 @@ router.get(
       title = 'Net Profit';
       if (!restricted) {
         const payments = await prisma.payment.findMany({
-          where: { gymId, status: 'COMPLETED' },
+          where: { gymId, status: 'COMPLETED', paidAt: { gte: range.from, lte: range.to } },
           orderBy: { paidAt: 'desc' },
           include: { member: { select: { id: true, fullName: true, memberCode: true } } },
         });
-        const spends = listSpendEntries(gymId);
+        const spends = listSpendEntries(gymId, range.from, range.to);
         const totalIn = payments.reduce(
           (s, p) => s + Math.max(0, Number(p.amount) - Number(p.refundedAmount ?? 0)),
           0
@@ -2146,9 +2190,9 @@ router.post(
               ${pendingDueMembers
                 .map(
                   (m) => `<tr>
-                    <td style="padding:8px;border:1px solid #e2e8f0;">${m.fullName} (${m.memberCode})</td>
-                    <td style="padding:8px;border:1px solid #e2e8f0;">${m.phone}</td>
-                    <td style="padding:8px;border:1px solid #e2e8f0;">${m.planName}</td>
+                    <td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(m.fullName)} (${escapeHtml(m.memberCode)})</td>
+                    <td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(m.phone)}</td>
+                    <td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(m.planName)}</td>
                     <td style="padding:8px;border:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">Rs ${m.dueAmount}</td>
                   </tr>`
                 )
@@ -2173,8 +2217,8 @@ router.post(
 
     const html = `
       <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;color:#0f172a;">
-        <h2 style="margin-bottom:4px;">${gymName} — Daily Report</h2>
-        <p style="color:#64748b;margin-top:0;font-size:13px;">${dateLabel} (IST)</p>
+        <h2 style="margin-bottom:4px;">${escapeHtml(gymName)} — Daily Report</h2>
+        <p style="color:#64748b;margin-top:0;font-size:13px;">${escapeHtml(dateLabel)} (IST)</p>
         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0;">
           <div style="padding:12px;border:1px solid #e2e8f0;border-radius:8px;">
             <div style="font-size:12px;color:#64748b;">Today's Revenue</div>

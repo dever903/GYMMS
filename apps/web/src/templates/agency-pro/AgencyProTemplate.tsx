@@ -23,7 +23,7 @@ import { SiteEnquiryForm } from '@/components/site/SiteEnquiryForm';
 import { SiteGalleryLightbox } from '@/components/site/SiteGalleryLightbox';
 import { SiteMachinesGrid } from '@/components/site/SiteMachinesGrid';
 import { LuxuryMobileBottomHeader, LuxurySiteHeader } from '@/components/site/LuxurySiteHeader';
-import LuxurySiteFooter from '@/components/site/LuxurySiteFooter';
+import LuxurySiteFooter, { safeHttpUrl } from '@/components/site/LuxurySiteFooter';
 import { RoyalAboutView } from '@/components/site/RoyalAboutView';
 
 const NAV: Array<{ key: WebsitePageKey; label: string; suffix: string }> = [
@@ -455,7 +455,7 @@ export function AgencyProTemplate({
                 )}
                 <a
                   href={
-                    socialLinks.mapsUrl ||
+                    safeHttpUrl(socialLinks.mapsUrl) ||
                     `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address || gymProfile.name)}`
                   }
                   target="_blank"
@@ -474,16 +474,19 @@ export function AgencyProTemplate({
                     Open Map ↗
                   </span>
                 </a>
-                {contact.mapEmbedUrl && !contact.mapEmbedUrl.includes('<iframe') && (
-                  <div className="r-embed-16-9 rounded-xl border border-[var(--site-border)]">
-                    <iframe
-                      src={contact.mapEmbedUrl}
-                      title={`${gymProfile.name} location map`}
-                      loading="lazy"
-                      referrerPolicy="no-referrer-when-downgrade"
-                    />
-                  </div>
-                )}
+                {(() => {
+                  const safeMapEmbedUrl = safeHttpUrl(contact.mapEmbedUrl);
+                  return safeMapEmbedUrl && !safeMapEmbedUrl.startsWith('#') ? (
+                    <div className="r-embed-16-9 rounded-xl border border-[var(--site-border)]">
+                      <iframe
+                        src={safeMapEmbedUrl}
+                        title={`${gymProfile.name} location map`}
+                        loading="lazy"
+                        referrerPolicy="no-referrer-when-downgrade"
+                      />
+                    </div>
+                  ) : null;
+                })()}
                 {timings && timings.length > 0 && (
                   <div className="border p-4 space-y-1.5 text-sm" style={{ borderRadius: 'var(--site-radius)', borderColor: 'color-mix(in srgb, var(--site-text) 12%, transparent)' }}>
                     <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--site-primary)' }}>Gym Timings</p>

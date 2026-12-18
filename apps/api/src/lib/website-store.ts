@@ -636,7 +636,9 @@ export function markCustomDomainVerified(gymId: string, verified: boolean): GymW
 export function findGymIdByCustomDomain(host: string): string | null {
   const clean = host.trim().toLowerCase().split(':')[0];
   if (!clean) return null;
-  const hit = state.configs.find((c) => c.customDomain === clean && c.isPublished);
+  const hit = state.configs.find(
+    (c) => c.customDomain === clean && c.isPublished && c.domainVerified
+  );
   return hit?.gymId ?? null;
 }
 

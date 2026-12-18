@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises';
 import { Router } from 'express';
 import { z } from 'zod';
 import { logActivity } from '../lib/luxury-store';
@@ -110,6 +111,163 @@ router.get(
   })
 );
 
+const safeLinkUrlSchema = z
+  .string()
+  .max(1000)
+  .refine(
+    (v) => v === '' || v.startsWith('#') || /^https?:\/\//i.test(v),
+    'URL must start with http://, https://, or #'
+  );
+
+const safeImageInputSchema = z
+  .string()
+  .max(10_000_000)
+  .refine(
+    (v) => v === '' || /^https?:\/\//i.test(v) || v.startsWith('data:image/'),
+    'Image must be an http(s) URL or data:image URI'
+  );
+
+const websiteDraftSchema = z
+  .object({
+    templateId: z.string().min(1).max(60).optional(),
+    customDomain: z.string().max(120).nullable().optional(),
+    theme: z
+      .object({
+        mode: z.enum(['dark', 'light']).optional(),
+        primaryColor: z.string().max(40).optional(),
+        accentColor: z.string().max(40).optional(),
+        bgColor: z.string().max(40).optional(),
+        textColor: z.string().max(40).optional(),
+        mutedColor: z.string().max(40).optional(),
+        fontPair: z.string().max(60).optional(),
+        radius: z.enum(['sharp', 'soft', 'round']).optional(),
+        buttonStyle: z.enum(['solid', 'outline', 'pill']).optional(),
+      })
+      .optional(),
+    pages: z
+      .object({
+        home: z.boolean().optional(),
+        machines: z.boolean().optional(),
+        gallery: z.boolean().optional(),
+        about: z.boolean().optional(),
+        contact: z.boolean().optional(),
+      })
+      .optional(),
+    homeSections: z
+      .array(
+        z.object({
+          id: z.string().max(80),
+          type: z.enum(['hero', 'highlights', 'machines', 'plans', 'trainers', 'testimonials', 'cta', 'enquiry']),
+          label: z.string().max(120),
+          visible: z.boolean(),
+          order: z.number().int().min(0).max(100),
+          content: z.record(z.string(), z.unknown()).optional(),
+        })
+      )
+      .max(30)
+      .optional(),
+    hero: z
+      .object({
+        title: z.string().max(200).optional(),
+        subtitle: z.string().max(500).optional(),
+        image: safeImageInputSchema.optional(),
+        ctaText: z.string().max(80).optional(),
+        ctaLink: safeLinkUrlSchema.optional(),
+      })
+      .optional(),
+    about: z
+      .object({
+        text: z.string().max(5000).optional(),
+        image: safeImageInputSchema.optional(),
+        stats: z.array(z.object({ id: z.string().max(60), label: z.string().max(80), value: z.string().max(80) })).max(20).optional(),
+        values: z.array(z.object({ id: z.string().max(60), title: z.string().max(100), text: z.string().max(500) })).max(20).optional(),
+      })
+      .optional(),
+    testimonials: z
+      .array(
+        z.object({
+          id: z.string().max(80),
+          name: z.string().max(120),
+          text: z.string().max(1000),
+          rating: z.number().min(1).max(5),
+          photo: safeImageInputSchema,
+          visible: z.boolean(),
+          order: z.number().int().min(0).max(500),
+        })
+      )
+      .max(30)
+      .optional(),
+    galleryItems: z
+      .array(
+        z.object({
+          id: z.string().max(80),
+          url: safeImageInputSchema,
+          caption: z.string().max(240),
+          category: z.string().max(80),
+          order: z.number().int().min(0).max(500),
+          visible: z.boolean(),
+        })
+      )
+      .max(30)
+      .optional(),
+    timings: z
+      .array(
+        z.object({
+          day: z.string().max(30),
+          open: z.string().max(20),
+          close: z.string().max(20),
+          closed: z.boolean(),
+        })
+      )
+      .max(14)
+      .optional(),
+    socialLinks: z
+      .object({
+        instagram: safeLinkUrlSchema.optional(),
+        facebook: safeLinkUrlSchema.optional(),
+        youtube: safeLinkUrlSchema.optional(),
+        whatsapp: safeLinkUrlSchema.optional(),
+        x: safeLinkUrlSchema.optional(),
+        mapsUrl: safeLinkUrlSchema.optional(),
+      })
+      .optional(),
+    contact: z
+      .object({
+        phone: z.string().max(40).optional(),
+        email: z.string().max(160).optional(),
+        address: z.string().max(400).optional(),
+        mapEmbedUrl: safeLinkUrlSchema.optional(),
+      })
+      .optional(),
+    branding: z
+      .object({
+        displayName: z.string().max(140).optional(),
+        logo: safeImageInputSchema.optional(),
+        favicon: safeImageInputSchema.optional(),
+        tagline: z.string().max(240).optional(),
+      })
+      .optional(),
+    seo: z
+      .object({
+        title: z.string().max(160).optional(),
+        description: z.string().max(400).optional(),
+        ogImage: safeImageInputSchema.optional(),
+      })
+      .optional(),
+    gymProfile: z
+      .object({
+        logoUrl: safeImageInputSchema.optional(),
+      })
+      .optional(),
+    hiddenTrainerIds: z.array(z.string().max(80)).max(200).optional(),
+    trainerOrder: z.array(z.string().max(80)).max(200).optional(),
+    hiddenPlanIds: z.array(z.string().max(80)).max(200).optional(),
+    featuredPlanIds: z.array(z.string().max(80)).max(200).optional(),
+    planOrder: z.array(z.string().max(80)).max(200).optional(),
+    machineCategories: z.array(z.string().max(80)).max(50).optional(),
+    machineParts: z.array(z.string().max(80)).max(50).optional(),
+  });
+
 // PUT /api/website/draft
 router.put(
   '/draft',
@@ -117,18 +275,43 @@ router.put(
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
-    ensureTemplateEditable(gymId, typeof req.body?.templateId === 'string' ? req.body.templateId : undefined);
+    const parsed = websiteDraftSchema.parse(req.body ?? {});
+    ensureTemplateEditable(gymId, parsed.templateId);
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
     const folderBase = `gyms/${gym?.gymCode || gymId}`;
-    const payload = { ...(req.body ?? {}) };
+    const { gymProfile, ...rest } = parsed;
+    const payload: Record<string, any> = { ...rest };
+
     if (payload.hero?.image) {
       payload.hero = { ...payload.hero, image: await uploadBase64ToCloudinary(payload.hero.image, `${folderBase}/hero`) };
     }
     if (payload.about?.image) {
       payload.about = { ...payload.about, image: await uploadBase64ToCloudinary(payload.about.image, `${folderBase}/about`) };
     }
-    if (payload.branding?.logo) {
-      payload.branding = { ...payload.branding, logo: await uploadBase64ToCloudinary(payload.branding.logo, `${folderBase}/branding`) };
+    if (payload.branding) {
+      const nextBranding = { ...payload.branding };
+      if (nextBranding.logo) {
+        nextBranding.logo = await uploadBase64ToCloudinary(nextBranding.logo, `${folderBase}/branding`);
+      }
+      if (nextBranding.favicon) {
+        nextBranding.favicon = await uploadBase64ToCloudinary(nextBranding.favicon, `${folderBase}/branding`);
+      }
+      payload.branding = nextBranding;
+    }
+    if (payload.seo?.ogImage) {
+      payload.seo = { ...payload.seo, ogImage: await uploadBase64ToCloudinary(payload.seo.ogImage, `${folderBase}/seo`) };
+    }
+    if (gymProfile?.logoUrl) {
+      const uploadedLogo = await uploadBase64ToCloudinary(gymProfile.logoUrl, `${folderBase}/branding`);
+      payload.branding = { ...(payload.branding ?? {}), logo: payload.branding?.logo || uploadedLogo };
+    }
+    if (Array.isArray(payload.testimonials)) {
+      payload.testimonials = await Promise.all(
+        payload.testimonials.map(async (t: { photo?: string }) => ({
+          ...t,
+          photo: t.photo ? await uploadBase64ToCloudinary(t.photo, `${folderBase}/testimonials`) : t.photo,
+        }))
+      );
     }
     if (Array.isArray(payload.galleryItems)) {
       payload.galleryItems = await Promise.all(
@@ -312,8 +495,40 @@ router.post(
     const gymId = req.tenantGymId!;
     ensureWebsiteEditable(gymId);
     const { domain } = z.object({ domain: z.string().min(3).max(120) }).parse(req.body);
+    const cleanDomain = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
     try {
-      saveWebsiteDraft(gymId, { customDomain: domain });
+      saveWebsiteDraft(gymId, { customDomain: cleanDomain });
+
+      let dnsVerified = false;
+      try {
+        const cnameRecords = await dns.resolveCname(cleanDomain);
+        if (cnameRecords.some((r) => r && r.trim().length > 0)) {
+          dnsVerified = true;
+        }
+      } catch {
+        // CNAME not present; check TXT next
+      }
+
+      if (!dnsVerified) {
+        try {
+          const txtRecords = await dns.resolveTxt(cleanDomain);
+          const expectedToken = `gymos-verify=${gymId}`;
+          if (txtRecords.some((chunks) => chunks.join('').includes(expectedToken))) {
+            dnsVerified = true;
+          }
+        } catch {
+          // TXT not present
+        }
+      }
+
+      if (!dnsVerified) {
+        throw new AppError(
+          400,
+          'DNS_VERIFICATION_PENDING',
+          `DNS verification pending for ${cleanDomain}. Add a CNAME record or a TXT record containing "gymos-verify=${gymId}" and retry.`
+        );
+      }
+
       const verified = markCustomDomainVerified(gymId, true);
       res.json({ success: true, data: { config: verified, verified: true } });
     } catch (err) {

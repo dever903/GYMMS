@@ -15,6 +15,13 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: isProd
     ? z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 chars in production')
     : z.string().min(16).default('dev_refresh_secret_change_me_in_prod_32chars'),
+  GYM_CODE_ENCRYPTION_KEY: isProd
+    ? z.string().min(32, 'GYM_CODE_ENCRYPTION_KEY must be at least 32 chars in production')
+    : z.string().min(16).optional(),
+  GYM_CODE_HMAC_KEY: isProd
+    ? z.string().min(32, 'GYM_CODE_HMAC_KEY must be at least 32 chars in production')
+    : z.string().min(16).optional(),
+  SUPERADMIN_JWT_SECRET: z.string().min(32).optional(),
   JWT_ACCESS_EXPIRES_IN: z.string().default(isProd ? '15m' : '24h'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
   CORS_ORIGIN: z.string().default('http://localhost:3000'),

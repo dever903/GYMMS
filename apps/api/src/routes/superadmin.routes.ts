@@ -19,6 +19,7 @@ import {
   evaluateGymAccess,
   evaluateMaintenanceMode,
   listWebsiteArchives,
+  purgeGymAccessData,
   updateGymAccess,
 } from '../lib/gym-access-store';
 import {
@@ -49,6 +50,7 @@ import {
   requireSuperAdmin,
   signSuperAdminToken,
 } from '../middleware/superadmin-auth';
+import { authRateLimiter } from '../middleware/security';
 import { AppError, asyncHandler } from '../utils/errors';
 import { resolveIstDateRange } from '../utils/ist-date';
 import { signAccessToken } from '../utils/jwt';
@@ -61,6 +63,7 @@ const router = Router();
 // =============================================================================
 router.post(
   '/auth/login',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const body = z
       .object({
@@ -89,7 +92,11 @@ router.post(
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid Super Admin credentials');
     }
 
-    if (admin.totpEnabled && admin.totpSecret) {
+    const settings = getPlatformSettings();
+    if (admin.totpEnabled || (settings.enforce2FA && admin.totpEnabled)) {
+      if (!admin.totpSecret) {
+        throw new AppError(403, '2FA_REQUIRED', '2FA is enforced by platform settings');
+      }
       if (!body.totpCode) {
         return res.json({
           success: true,
@@ -98,6 +105,11 @@ router.post(
       }
       const totpOk = verifyTotp(admin.totpSecret, body.totpCode);
       if (!totpOk) {
+        const fails = admin.failedAttempts + 1;
+        updateSuperAdminRecord(admin.id, {
+          failedAttempts: fails,
+          lockedUntil: fails >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null,
+        });
         throw new AppError(401, 'INVALID_2FA', 'Invalid 2FA authenticator code');
       }
     }
@@ -163,6 +175,7 @@ router.get(
 
 router.post(
   '/auth/change-password',
+  requireRecentReauth(10),
   asyncHandler(async (req, res) => {
     const body = z
       .object({
@@ -203,9 +216,27 @@ router.post(
 
 router.post(
   '/auth/setup-2fa',
+  authRateLimiter,
+  requireRecentReauth(10),
   asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        currentPassword: z.string().min(1),
+        totpCode: z.string().optional(),
+      })
+      .parse(req.body ?? {});
+
     const admin = findSuperAdminById(req.superAdmin!.sub);
     if (!admin) throw new AppError(404, 'NOT_FOUND', 'Super Admin not found');
+    if (!(await verifyPassword(body.currentPassword, admin.passwordHash))) {
+      throw new AppError(401, 'INVALID_PASSWORD', 'Current password is incorrect');
+    }
+    if (admin.totpEnabled && admin.totpSecret) {
+      if (!body.totpCode || !verifyTotp(admin.totpSecret, body.totpCode)) {
+        throw new AppError(401, 'INVALID_2FA', 'Valid 2FA code required to reconfigure 2FA');
+      }
+    }
+
     const secret = generateTotpSecret();
     const recoveryCodes = generateRecoveryCodes(8);
     const recoveryHashes = recoveryCodes.map((c) => crypto.createHash('sha256').update(c).digest('hex'));
@@ -494,6 +525,9 @@ router.post(
     const gymId = String(req.params.id);
     const owner = await prisma.user.findFirst({ where: { gymId, role: 'GYM_OWNER' } });
     if (!owner) throw new AppError(404, 'OWNER_NOT_FOUND', 'Gym owner not found');
+    if (!owner.isActive) {
+      throw new AppError(403, 'ACCOUNT_DISABLED', 'Gym owner account is deactivated');
+    }
 
     const impersonationToken = signAccessToken({
       sub: owner.id,
@@ -551,6 +585,12 @@ router.delete(
       await tx.refreshToken.deleteMany({ where: { gymId } });
       await tx.emailOtp.deleteMany({ where: { gymId } });
       await tx.auditLog.deleteMany({ where: { gymId } });
+      await tx.gymAccessControl.deleteMany({ where: { gymId } });
+      await tx.gymCodeRecord.deleteMany({ where: { gymId } });
+      await tx.gymFeatureFlag.deleteMany({ where: { gymId } });
+      await tx.mailLog.deleteMany({ where: { gymId } });
+      await tx.websiteArchive.deleteMany({ where: { gymId } });
+      await tx.userPasswordVault.deleteMany({ where: { gymId } });
       await tx.user.deleteMany({ where: { gymId } });
       await tx.branch.deleteMany({ where: { gymId } });
       await tx.gym.delete({ where: { id: gymId } });
@@ -560,6 +600,7 @@ router.delete(
     purgeGymFromDashboardStore(gymId);
     purgeGymFromSuperadminStore(gymId);
     purgeWebsiteDataForGym(gymId);
+    purgeGymAccessData(gymId);
 
     recordSuperAdminAudit({
       actorId: req.superAdmin!.sub,
@@ -1131,6 +1172,7 @@ router.post(
 // GET /api/superadmin/passwords — list all Gym Owners, Staff, and Trainers with decrypted passwords
 router.get(
   '/passwords',
+  requireRecentReauth(10),
   asyncHandler(async (req, res) => {
     const gymId = typeof req.query.gymId === 'string' && req.query.gymId ? req.query.gymId : undefined;
     const role = typeof req.query.role === 'string' && req.query.role ? req.query.role : undefined;
@@ -1170,6 +1212,7 @@ router.get(
 // PATCH /api/superadmin/passwords/:userId — change password for any Gym Owner, Staff, or Trainer
 router.patch(
   '/passwords/:userId',
+  requireRecentReauth(10),
   asyncHandler(async (req, res) => {
     const userId = String(req.params.userId);
     const { password } = z.object({ password: z.string().min(6).max(128) }).parse(req.body);
@@ -1179,6 +1222,9 @@ router.patch(
       include: { gym: { select: { id: true, name: true } } },
     });
     if (!user) throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
+    if (user.role === 'SUPER_ADMIN') {
+      throw new AppError(403, 'FORBIDDEN', 'Cannot modify Super Admin password via this endpoint');
+    }
 
     const passwordHash = await hashPassword(password);
     await prisma.$transaction([
@@ -1186,7 +1232,7 @@ router.patch(
       prisma.refreshToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } }),
     ]);
 
-    await saveEncryptedUserPassword(user.id, user.gymId, password);
+    await saveEncryptedUserPassword(user.id, user.gymId, password, user.role);
 
     recordSuperAdminAudit({
       actorId: req.superAdmin!.sub,

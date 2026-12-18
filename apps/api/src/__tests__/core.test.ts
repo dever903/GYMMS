@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { prisma } from '../lib/prisma';
 import { requireAuth, requirePermission, requireRole, requireTenant } from '../middleware/auth';
 import { AppError } from '../utils/errors';
 import { signAccessToken, signRefreshToken, verifyAccessToken, verifyRefreshToken } from '../utils/jwt';
@@ -71,7 +72,11 @@ describe('RBAC & Tenant Isolation Middleware', () => {
     expect(() => requireAuth(req, mockRes, noopNext)).toThrow(AppError);
   });
 
-  it('enforces tenant gymId strictly from verified JWT, ignoring client query/body', () => {
+  it('enforces tenant gymId strictly from verified JWT, ignoring client query/body', async () => {
+    vi.spyOn(prisma.gym, 'findUnique').mockResolvedValueOnce({
+      status: 'ACTIVE',
+      createdAt: new Date(),
+    } as never);
     const token = signAccessToken({
       sub: 'user-2',
       gymId: 'gym-alpha',
@@ -86,7 +91,9 @@ describe('RBAC & Tenant Isolation Middleware', () => {
     });
 
     requireAuth(req, mockRes, noopNext);
-    requireTenant(req, mockRes, noopNext);
+    await new Promise<void>((resolve, reject) => {
+      requireTenant(req, mockRes, (err?: unknown) => (err ? reject(err) : resolve()));
+    });
     expect(req.tenantGymId).toBe('gym-alpha');
   });
 

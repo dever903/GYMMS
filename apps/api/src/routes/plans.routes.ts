@@ -105,9 +105,21 @@ router.patch(
     });
     if (!existing) throw new AppError(404, 'PLAN_NOT_FOUND', 'Membership plan not found');
 
+    const branchIdClean =
+      body.branchId === undefined ? undefined : body.branchId?.trim() ? body.branchId.trim() : null;
+    if (branchIdClean) {
+      const branch = await prisma.branch.findFirst({
+        where: { id: branchIdClean, gymId: existing.gymId },
+      });
+      if (!branch) throw new AppError(404, 'BRANCH_NOT_FOUND', 'Branch not found for this gym');
+    }
+
     const plan = await prisma.membershipPlan.update({
       where: { id: existing.id },
-      data: body,
+      data: {
+        ...body,
+        ...(branchIdClean !== undefined ? { branchId: branchIdClean } : {}),
+      },
     });
 
     res.json({ success: true, data: { plan } });

@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
+import { evaluateGymAccess } from '../lib/gym-access-store';
 import { prisma } from '../lib/prisma';
 import { findStaffByUserId, ModulePermission, PermissionModule } from '../lib/luxury-store';
 import { getGymFeatureFlags } from '../lib/superadmin-store';
@@ -147,12 +148,16 @@ export function requireRole(...allowedRoles: Role[]) {
 const PERMISSION_TO_MODULE: Partial<
   Record<Permission, { module: PermissionModule; actions: Array<keyof ModulePermission> }>
 > = {
+  'gym:manage': { module: 'settings', actions: ['view', 'edit'] },
+  'branch:manage': { module: 'settings', actions: ['view', 'edit'] },
   'dashboard:view': { module: 'dashboardMoney', actions: ['view'] },
   'members:read': { module: 'members', actions: ['view'] },
   'members:write': { module: 'members', actions: ['add', 'edit'] },
   'members:archive': { module: 'members', actions: ['delete'] },
   'plans:read': { module: 'plans', actions: ['view'] },
   'plans:write': { module: 'plans', actions: ['add', 'edit'] },
+  'attendance:read': { module: 'members', actions: ['view'] },
+  'attendance:write': { module: 'members', actions: ['edit'] },
   'billing:read': { module: 'payments', actions: ['view'] },
   'billing:write': { module: 'payments', actions: ['add', 'edit'] },
   'billing:refund': { module: 'payments', actions: ['edit', 'delete'] },
@@ -168,7 +173,7 @@ export function requireModulePermission(
       throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
     }
     const role = req.user.role as Role;
-    if (role === 'SUPER_ADMIN' || role === 'GYM_OWNER') {
+    if (role === 'SUPER_ADMIN') {
       next();
       return;
     }
@@ -181,6 +186,11 @@ export function requireModulePermission(
       if (featureFlags.modules[module] === false) {
         throw new AppError(403, 'FEATURE_DISABLED', `Feature "${module}" is disabled for this gym`);
       }
+    }
+
+    if (role === 'GYM_OWNER') {
+      next();
+      return;
     }
 
     const staffAccess = req.user.gymId ? findStaffByUserId(req.user.gymId, req.user.sub) : undefined;
@@ -205,6 +215,29 @@ export function requirePermission(...requiredPermissions: Permission[]) {
       throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
     }
     const role = req.user.role as Role;
+    if (role !== 'SUPER_ADMIN' && req.user.gymId) {
+      const featureFlags = getGymFeatureFlags(req.user.gymId);
+      for (const p of requiredPermissions) {
+        if (p === 'dashboard:view') {
+          if (
+            featureFlags.modules.dashboardMoney === false &&
+            featureFlags.modules.dashboardMembers === false
+          ) {
+            throw new AppError(403, 'FEATURE_DISABLED', 'Dashboard feature is disabled for this gym');
+          }
+          continue;
+        }
+        const mapping = PERMISSION_TO_MODULE[p];
+        if (mapping && featureFlags.modules[mapping.module] === false) {
+          throw new AppError(
+            403,
+            'FEATURE_DISABLED',
+            `Feature "${mapping.module}" is disabled for this gym`
+          );
+        }
+      }
+    }
+
     const isStaffRole = ['BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER', 'ACCOUNTANT'].includes(role);
     const staffAccess =
       isStaffRole && req.user.gymId ? findStaffByUserId(req.user.gymId, req.user.sub) : undefined;
@@ -275,6 +308,34 @@ export function requireTenant(req: Request, _res: Response, next: NextFunction):
     throw new AppError(403, 'TENANT_REQUIRED', 'User is not associated with a gym tenant');
   }
 
-  req.tenantGymId = req.user.gymId;
-  next();
+  const gymId = req.user.gymId;
+  prisma.gym
+    .findUnique({ where: { id: gymId }, select: { status: true, createdAt: true } })
+    .then((gym) => {
+      if (!gym) {
+        return next(new AppError(404, 'GYM_NOT_FOUND', 'Gym tenant not found'));
+      }
+      if (gym.status === 'SUSPENDED') {
+        return next(
+          new AppError(
+            403,
+            'GYM_SUSPENDED',
+            'Your gym account has been suspended. Contact Admin at 6398743132.'
+          )
+        );
+      }
+      const access = evaluateGymAccess(gymId, gym.createdAt);
+      if (access.locked) {
+        return next(
+          new AppError(
+            403,
+            access.reason || 'GYM_LOCKED',
+            access.message || 'Your gym account is locked.'
+          )
+        );
+      }
+      req.tenantGymId = gymId;
+      next();
+    })
+    .catch(next);
 }

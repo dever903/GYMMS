@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import { env } from '../config/env';
 import { AppError } from '../utils/errors';
 import { findSuperAdminById } from '../lib/superadmin-store';
 
@@ -10,26 +12,36 @@ export interface SuperAdminTokenPayload {
   reauthAt?: number;
 }
 
-function getSuperAdminSecret(): string {
-  const secret = process.env.SUPERADMIN_JWT_SECRET || (process.env.JWT_ACCESS_SECRET ? `${process.env.JWT_ACCESS_SECRET}-superadmin-ns` : '');
-  if (!secret) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('SUPERADMIN_JWT_SECRET must be configured in production');
-    }
-    return 'dev-secret-superadmin-ns';
+function getSuperAdminSecret(): string | Buffer {
+  const explicit = process.env.SUPERADMIN_JWT_SECRET;
+  if (explicit) {
+    return explicit;
   }
-  return secret;
+  const baseSecret = process.env.JWT_ACCESS_SECRET || env.JWT_ACCESS_SECRET;
+  if (!baseSecret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('SUPERADMIN_JWT_SECRET or JWT_ACCESS_SECRET must be configured in production');
+    }
+    return Buffer.from(
+      crypto.hkdfSync('sha256', 'dev-secret-superadmin-ns', 'superadmin-jwt', 'gym-os-superadmin-jwt-v1', 32)
+    );
+  }
+  return Buffer.from(
+    crypto.hkdfSync('sha256', baseSecret, 'superadmin-jwt', 'gym-os-superadmin-jwt-v1', 32)
+  );
 }
 
 export function signSuperAdminToken(payload: Omit<SuperAdminTokenPayload, 'aud'>): string {
   return jwt.sign({ ...payload, aud: 'superadmin' }, getSuperAdminSecret(), {
     expiresIn: '2h',
+    algorithm: 'HS256',
   });
 }
 
 export function verifySuperAdminToken(token: string): SuperAdminTokenPayload {
   const decoded = jwt.verify(token, getSuperAdminSecret(), {
     audience: 'superadmin',
+    algorithms: ['HS256'],
   }) as SuperAdminTokenPayload;
   if (decoded.aud !== 'superadmin') {
     throw new Error('Invalid superadmin audience');

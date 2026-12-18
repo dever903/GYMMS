@@ -229,7 +229,7 @@ router.get(
           customDomain: config.customDomain,
           publishedAt: config.publishedAt,
         },
-        plans: [],
+        plans: publicPlans,
         trainers: publicTrainers,
         machines: publicMachines,
         gallery: publicGallery,
@@ -288,6 +288,28 @@ router.post(
         data: { accepted: true, message: 'Thank you! Our team will contact you shortly.' },
       });
       return;
+    }
+
+    const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+    if (turnstileSecret) {
+      if (!body.turnstileToken) {
+        throw new AppError(400, 'CAPTCHA_REQUIRED', 'Please complete the verification challenge.');
+      }
+      const verifyForm = new URLSearchParams({
+        secret: turnstileSecret,
+        response: body.turnstileToken,
+        ...(req.ip ? { remoteip: req.ip } : {}),
+      });
+      const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: verifyForm.toString(),
+        signal: AbortSignal.timeout(10000),
+      });
+      const verifyData = (await verifyRes.json().catch(() => ({}))) as { success?: boolean };
+      if (!verifyRes.ok || !verifyData.success) {
+        throw new AppError(400, 'CAPTCHA_FAILED', 'Verification challenge failed. Please try again.');
+      }
     }
 
     const digits = body.phone.replace(/\D/g, '').replace(/^0+/, '');

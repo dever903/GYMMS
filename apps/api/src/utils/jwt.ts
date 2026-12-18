@@ -25,7 +25,9 @@ export function signAccessToken(payload: Omit<AccessTokenPayload, 'tokenType'>):
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload {
-  const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as AccessTokenPayload;
+  const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+    algorithms: ['HS256'],
+  }) as AccessTokenPayload;
   if (decoded.tokenType !== 'access') {
     throw new Error('Invalid token type');
   }
@@ -40,7 +42,9 @@ export function signRefreshToken(userId: string, jti: string): string {
 }
 
 export function verifyRefreshToken(token: string): RefreshTokenPayload {
-  const decoded = jwt.verify(token, env.JWT_REFRESH_SECRET) as RefreshTokenPayload;
+  const decoded = jwt.verify(token, env.JWT_REFRESH_SECRET, {
+    algorithms: ['HS256'],
+  }) as RefreshTokenPayload;
   if (decoded.tokenType !== 'refresh') {
     throw new Error('Invalid token type');
   }

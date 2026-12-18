@@ -43,7 +43,9 @@ export function getStoredTokens() {
         if (parsed.accessToken && parsed.expiresAt && parsed.expiresAt > Date.now()) {
           sessionStorage.setItem(ACCESS_TOKEN_KEY, parsed.accessToken);
           if (parsed.refreshToken) sessionStorage.setItem(REFRESH_TOKEN_KEY, parsed.refreshToken);
+          cacheGeneration++;
           getCache.clear();
+          inFlightGets.clear();
         }
       }
     } catch {
@@ -66,7 +68,9 @@ export function getStoredTokens() {
       sessionStorage.removeItem(REFRESH_TOKEN_KEY);
       sessionStorage.removeItem('gymos_user_cache');
       sessionStorage.removeItem('gymos_branding_cache');
+      cacheGeneration++;
       getCache.clear();
+      inFlightGets.clear();
       const cleanUrl = window.location.pathname + window.location.search;
       window.history.replaceState(null, '', cleanUrl);
     }
@@ -80,9 +84,12 @@ export function getStoredTokens() {
 const getCache = new Map<string, { data: unknown; expiresAt: number }>();
 const inFlightGets = new Map<string, Promise<unknown>>();
 const GET_CACHE_TTL_MS = 20_000;
+let cacheGeneration = 0;
 
 export function invalidateApiCache() {
+  cacheGeneration++;
   getCache.clear();
+  inFlightGets.clear();
 }
 
 export function setStoredTokens(accessToken: string, refreshToken?: string | null) {
@@ -95,7 +102,9 @@ export function setStoredTokens(accessToken: string, refreshToken?: string | nul
   }
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
+  cacheGeneration++;
   getCache.clear();
+  inFlightGets.clear();
 }
 
 export function clearStoredTokens() {
@@ -104,7 +113,10 @@ export function clearStoredTokens() {
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
+  localStorage.removeItem(WB_HANDOFF_KEY);
+  cacheGeneration++;
   getCache.clear();
+  inFlightGets.clear();
 }
 
 let refreshPromise: Promise<string | null> | null = null;
@@ -156,6 +168,7 @@ export async function apiFetch<T = unknown>(
   const url = path.startsWith('http') ? path : `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
 
   if (method !== 'GET') {
+    cacheGeneration++;
     getCache.clear();
   } else if (typeof window !== 'undefined' && !noCache && !path.startsWith('/auth/')) {
     const cached = getCache.get(url);
@@ -168,6 +181,7 @@ export async function apiFetch<T = unknown>(
     }
   }
 
+  const reqGen = cacheGeneration;
   const execFetch = async (): Promise<T> => {
 
   const buildHeaders = (token: string | null): HeadersInit => {
@@ -199,7 +213,7 @@ export async function apiFetch<T = unknown>(
       });
     } else if (
       typeof window !== 'undefined' &&
-      !['/login', '/register', '/verify-otp', '/forgot-password'].some((p) =>
+      !['/login', '/register', '/verify-otp', '/forgot-password', '/site/', '/offline'].some((p) =>
         window.location.pathname.startsWith(p)
       )
     ) {
@@ -247,13 +261,25 @@ export async function apiFetch<T = unknown>(
     'data' in payload
   ) {
     const result = payload.data as T;
-    if (method === 'GET' && typeof window !== 'undefined' && !noCache && !path.startsWith('/auth/')) {
+    if (
+      method === 'GET' &&
+      typeof window !== 'undefined' &&
+      !noCache &&
+      !path.startsWith('/auth/') &&
+      reqGen === cacheGeneration
+    ) {
       getCache.set(url, { data: result, expiresAt: Date.now() + GET_CACHE_TTL_MS });
     }
     return result;
   }
 
-  if (method === 'GET' && typeof window !== 'undefined' && !noCache && !path.startsWith('/auth/')) {
+  if (
+    method === 'GET' &&
+    typeof window !== 'undefined' &&
+    !noCache &&
+    !path.startsWith('/auth/') &&
+    reqGen === cacheGeneration
+  ) {
     getCache.set(url, { data: payload, expiresAt: Date.now() + GET_CACHE_TTL_MS });
   }
   return payload as T;

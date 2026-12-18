@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import {
   addRenewalRecord,
+  findTrainerById,
   getMemberExtras,
   listRenewalsForMember,
   setMemberExtras,
@@ -572,6 +573,11 @@ router.post(
       ? await uploadBase64ToCloudinary(rawPhoto, `gyms/${gymInfo?.gymCode || gymId}/members`)
       : null;
 
+    const trainerIdClean = emptyToUndef(body.trainerId) ?? null;
+    if (trainerIdClean && !findTrainerById(gymId, trainerIdClean)) {
+      throw new AppError(404, 'TRAINER_NOT_FOUND', 'Selected trainer not found');
+    }
+
     const created = await prisma.$transaction(async (tx) => {
       const dobClean = emptyToUndef(body.dateOfBirth);
       const member = await tx.member.create({
@@ -596,7 +602,7 @@ router.post(
       });
 
       setMemberExtras(member.id, {
-        trainerId: emptyToUndef(body.trainerId) ?? null,
+        trainerId: trainerIdClean,
         emergencyContactRelation: emptyToUndef(body.emergencyContactRelation) ?? null,
       });
 
@@ -813,6 +819,22 @@ async function handleMemberUpdate(req: any, res: any) {
       'REASON_REQUIRED',
       'A reason is required when modifying plan or membership dates'
     );
+  }
+
+  if (body.branchId) {
+    const branch = await prisma.branch.findFirst({
+      where: { id: body.branchId, gymId: existing.gymId },
+    });
+    if (!branch) throw new AppError(404, 'BRANCH_NOT_FOUND', 'Branch not found for this gym');
+  }
+  if (body.trainerId && !findTrainerById(existing.gymId, body.trainerId)) {
+    throw new AppError(404, 'TRAINER_NOT_FOUND', 'Selected trainer not found');
+  }
+  if (body.planId) {
+    const plan = await prisma.membershipPlan.findFirst({
+      where: { id: body.planId, gymId: existing.gymId },
+    });
+    if (!plan) throw new AppError(404, 'PLAN_NOT_FOUND', 'Selected membership plan not found');
   }
 
   const gymInfoUpdate = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
@@ -1353,18 +1375,21 @@ router.post(
     });
     if (!member) throw new AppError(404, 'MEMBER_NOT_FOUND', 'Member not found');
 
-    const invoice = body.invoiceId
-      ? await prisma.invoice.findFirst({ where: { id: body.invoiceId, memberId: member.id, gymId: member.gymId } })
-      : await prisma.invoice.findFirst({
-          where: { memberId: member.id, gymId: member.gymId, dueAmount: { gt: 0 } },
-          orderBy: { dueDate: 'asc' },
-        });
-
-    if (!invoice) {
-      throw new AppError(404, 'NO_PENDING_INVOICE', 'No pending due invoice found for this member');
-    }
-
     const result = await prisma.$transaction(async (tx) => {
+      const invoice = body.invoiceId
+        ? await tx.invoice.findFirst({ where: { id: body.invoiceId, memberId: member.id, gymId: member.gymId } })
+        : await tx.invoice.findFirst({
+            where: { memberId: member.id, gymId: member.gymId, dueAmount: { gt: 0 } },
+            orderBy: { dueDate: 'asc' },
+          });
+
+      if (!invoice) {
+        throw new AppError(404, 'NO_PENDING_INVOICE', 'No pending due invoice found for this member');
+      }
+      if (invoice.status === 'CANCELLED' || invoice.status === 'REFUNDED') {
+        throw new AppError(400, 'INVALID_INVOICE_STATUS', 'Cannot collect due for cancelled/refunded invoice');
+      }
+
       const payment = await tx.payment.create({
         data: {
           gymId: invoice.gymId,
@@ -1388,6 +1413,27 @@ router.post(
         where: { id: invoice.id },
         data: { paidAmount: newPaid, dueAmount: newDue, status: newStatus },
       });
+
+      if (newDue <= 0) {
+        const todayStart = getIstDayBounds(new Date()).start;
+        if (invoice.membershipId) {
+          const ms = await tx.memberMembership.findFirst({
+            where: { id: invoice.membershipId, gymId: invoice.gymId },
+          });
+          if (ms && ms.status === 'PENDING' && new Date(ms.endDate).getTime() >= todayStart.getTime()) {
+            await tx.memberMembership.update({
+              where: { id: ms.id },
+              data: { status: 'ACTIVE' },
+            });
+          }
+        }
+        if (member.status === 'EXPIRED') {
+          await tx.member.update({
+            where: { id: member.id },
+            data: { status: 'ACTIVE' },
+          });
+        }
+      }
 
       await recordAuditLog(
         {
@@ -1650,6 +1696,23 @@ router.post(
         where: { id: targetMember.id },
         data: { status: 'ACTIVE' },
       });
+      const sourceMember = await tx.member.findUnique({
+        where: { id: memberId },
+        include: { memberships: true },
+      });
+      if (sourceMember) {
+        const nextSourceStatus = computeAutoMemberStatus({
+          currentStatus: sourceMember.status,
+          isManualOverride: Boolean(getMemberOverride(memberId)),
+          memberships: sourceMember.memberships,
+        });
+        if (nextSourceStatus !== sourceMember.status) {
+          await tx.member.update({
+            where: { id: sourceMember.id },
+            data: { status: nextSourceStatus },
+          });
+        }
+      }
       await recordAuditLog(
         {
           gymId: membership.gymId,

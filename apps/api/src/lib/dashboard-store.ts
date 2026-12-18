@@ -541,7 +541,9 @@ function persistDashboardState(): void {
           create: { key: 'store:dashboard', valueJson: payload },
           update: { valueJson: payload },
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.error('[GYM OS DashboardStore] Failed to persist state to DB:', err);
+        });
     }, 100);
   }
 }
@@ -867,8 +869,16 @@ export function listMemberIdsForTrainer(trainerId: string): string[] {
   return ids;
 }
 
-export function purgeGymFromDashboardStore(gymId: string): void {
+export function purgeGymFromDashboardStore(gymId: string, memberIds?: string[]): void {
   settingsMap.delete(gymId);
+  const gymTrainerIds = new Set(trainers.filter((t) => t.gymId === gymId).map((t) => t.id));
+  const gymMemberIds = new Set(renewals.filter((r) => r.gymId === gymId).map((r) => r.memberId));
+  for (const id of memberIds ?? []) gymMemberIds.add(id);
+  for (const [memberId, extras] of memberExtrasMap.entries()) {
+    if (gymMemberIds.has(memberId) || (extras.trainerId && gymTrainerIds.has(extras.trainerId))) {
+      memberExtrasMap.delete(memberId);
+    }
+  }
   const filterInPlace = <T extends { gymId: string }>(arr: T[]) => {
     for (let i = arr.length - 1; i >= 0; i--) {
       if (arr[i].gymId === gymId) arr.splice(i, 1);

@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import { InvoiceStatus, PaymentMethod, Prisma } from '@prisma/client';
 import { Request, Router } from 'express';
 import { z } from 'zod';
@@ -112,39 +112,38 @@ router.post(
       const amountInr = entity?.amount ? entity.amount / 100 : 0;
 
       if (invoiceId && paymentId && amountInr > 0) {
-        const invoice = await prisma.invoice.findUnique({ where: { id: invoiceId } });
-        if (invoice) {
-          const existingPayment = await prisma.payment.findUnique({
+        await prisma.$transaction(async (tx) => {
+          const invoice = await tx.invoice.findUnique({ where: { id: invoiceId } });
+          if (!invoice || invoice.status === 'CANCELLED' || invoice.status === 'REFUNDED') return;
+          const existingPayment = await tx.payment.findUnique({
             where: { razorpayPaymentId: paymentId },
           });
-          if (!existingPayment) {
-            await prisma.$transaction(async (tx) => {
-              await tx.payment.create({
-                data: {
-                  gymId: invoice.gymId,
-                  branchId: invoice.branchId,
-                  memberId: invoice.memberId,
-                  invoiceId: invoice.id,
-                  amount: amountInr,
-                  method: 'ONLINE',
-                  status: 'COMPLETED',
-                  razorpayOrderId: orderId ?? null,
-                  razorpayPaymentId: paymentId,
-                },
-              });
-              const newPaid = Number(invoice.paidAmount) + amountInr;
-              const newDue = Math.max(0, Number(invoice.totalAmount) - newPaid);
-              await tx.invoice.update({
-                where: { id: invoice.id },
-                data: {
-                  paidAmount: newPaid,
-                  dueAmount: newDue,
-                  status: newDue <= 0 ? 'PAID' : 'PARTIALLY_PAID',
-                },
-              });
-            });
-          }
-        }
+          if (existingPayment) return;
+
+          await tx.payment.create({
+            data: {
+              gymId: invoice.gymId,
+              branchId: invoice.branchId,
+              memberId: invoice.memberId,
+              invoiceId: invoice.id,
+              amount: amountInr,
+              method: 'ONLINE',
+              status: 'COMPLETED',
+              razorpayOrderId: orderId ?? null,
+              razorpayPaymentId: paymentId,
+            },
+          });
+          const newPaid = Number(invoice.paidAmount) + amountInr;
+          const newDue = Math.max(0, Number(invoice.totalAmount) - newPaid);
+          await tx.invoice.update({
+            where: { id: invoice.id },
+            data: {
+              paidAmount: newPaid,
+              dueAmount: newDue,
+              status: newDue <= 0 ? 'PAID' : 'PARTIALLY_PAID',
+            },
+          });
+        });
       }
     }
 
@@ -244,6 +243,13 @@ router.post(
     });
     if (!member) throw new AppError(404, 'MEMBER_NOT_FOUND', 'Member not found');
 
+    if (body.membershipId) {
+      const ms = await prisma.memberMembership.findFirst({
+        where: { id: body.membershipId, gymId, memberId: member.id },
+      });
+      if (!ms) throw new AppError(404, 'MEMBERSHIP_NOT_FOUND', 'Membership not found for this member');
+    }
+
     const discount = Math.min(body.subtotal, body.discount);
     const taxable = Math.max(0, body.subtotal - discount);
     const gstAmount = Number(((taxable * body.gstRate) / 100).toFixed(2));
@@ -318,18 +324,18 @@ async function handleRecordInvoicePayment(
   }
 ) {
   const gymId = req.tenantGymId;
-  const invoice = await prisma.invoice.findFirst({
-    where: { id: invoiceId, ...(gymId ? { gymId } : {}) },
-  });
-  if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
-
-  if (invoice.status === 'CANCELLED' || invoice.status === 'REFUNDED') {
-    throw new AppError(400, 'INVALID_INVOICE_STATUS', 'Cannot record payment for cancelled/refunded invoice');
-  }
-
   const todayStart = getIstDayBounds(new Date()).start;
 
   return prisma.$transaction(async (tx) => {
+    const invoice = await tx.invoice.findFirst({
+      where: { id: invoiceId, ...(gymId ? { gymId } : {}) },
+    });
+    if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+    if (invoice.status === 'CANCELLED' || invoice.status === 'REFUNDED') {
+      throw new AppError(400, 'INVALID_INVOICE_STATUS', 'Cannot record payment for cancelled/refunded invoice');
+    }
+
     const payment = await tx.payment.create({
       data: {
         gymId: invoice.gymId,
@@ -495,7 +501,7 @@ router.put(
       module: 'payments',
       entityType: 'Payment',
       entityId: paymentId,
-      entityName: `${existing.invoice.invoiceNumber} · ₹${body.amount}`,
+      entityName: `${existing.invoice.invoiceNumber} Â· â‚¹${body.amount}`,
       before: { amount: Number(existing.amount), method: existing.method },
       after: { amount: body.amount, method: body.method },
       reason: body.notes ?? null,
@@ -545,8 +551,8 @@ router.delete(
     moveToRecycleBin(gymId, {
       entityType: 'payment',
       entityId: existing.id,
-      title: `${existing.member?.fullName || 'Member'} · ₹${Number(existing.amount)}`,
-      subtitle: `${existing.invoice.invoiceNumber} · ${existing.method}`,
+      title: `${existing.member?.fullName || 'Member'} Â· â‚¹${Number(existing.amount)}`,
+      subtitle: `${existing.invoice.invoiceNumber} Â· ${existing.method}`,
       payload: {
         invoiceId: existing.invoiceId,
         memberId: existing.memberId,
@@ -566,7 +572,7 @@ router.delete(
       module: 'payments',
       entityType: 'Payment',
       entityId: existing.id,
-      entityName: `${existing.member?.fullName || 'Member'} · ₹${Number(existing.amount)}`,
+      entityName: `${existing.member?.fullName || 'Member'} Â· â‚¹${Number(existing.amount)}`,
       before: { amount: Number(existing.amount), method: existing.method },
       after: null,
       reason: 'Deleted from payments',
@@ -601,8 +607,8 @@ router.delete(
       await tx.invoice.delete({ where: { id: invoiceId } });
 
       if (existing.membershipId) {
-        await tx.memberMembership.update({
-          where: { id: existing.membershipId },
+        await tx.memberMembership.updateMany({
+          where: { id: existing.membershipId, gymId },
           data: { status: 'CANCELLED' },
         });
         const remainingActive = await tx.memberMembership.count({
@@ -625,8 +631,8 @@ router.delete(
     moveToRecycleBin(gymId, {
       entityType: 'payment',
       entityId: existing.id,
-      title: `${existing.member?.fullName || 'Member'} · ${existing.invoiceNumber}`,
-      subtitle: `Total ₹${Number(existing.totalAmount)} · Paid ₹${Number(existing.paidAmount)}`,
+      title: `${existing.member?.fullName || 'Member'} Â· ${existing.invoiceNumber}`,
+      subtitle: `Total â‚¹${Number(existing.totalAmount)} Â· Paid â‚¹${Number(existing.paidAmount)}`,
       payload: {
         invoiceNumber: existing.invoiceNumber,
         memberId: existing.memberId,
@@ -645,7 +651,7 @@ router.delete(
       module: 'payments',
       entityType: 'Invoice',
       entityId: existing.id,
-      entityName: `${existing.member?.fullName || 'Member'} · ${existing.invoiceNumber}`,
+      entityName: `${existing.member?.fullName || 'Member'} Â· ${existing.invoiceNumber}`,
       before: { totalAmount: Number(existing.totalAmount), paidAmount: Number(existing.paidAmount) },
       after: null,
       reason: 'Deleted from payments tab',
@@ -740,17 +746,23 @@ router.post(
             photoUrl: body.photoUrl || null,
             status: 'ACTIVE',
             joinedAt: paidAtDate,
-            notes: relationClean ? `Shared phone relation: ${relationClean}${body.notes ? ` · ${body.notes}` : ''}` : body.notes ?? null,
+            notes: relationClean ? `Shared phone relation: ${relationClean}${body.notes ? ` Â· ${body.notes}` : ''}` : body.notes ?? null,
           },
         });
       }
 
       if (body.invoiceId) {
         const existingInv = await tx.invoice.findFirst({
-          where: { id: body.invoiceId, gymId },
+          where: { id: body.invoiceId, gymId, memberId: member.id },
         });
         if (!existingInv) {
           throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+        }
+        if (existingInv.status === 'CANCELLED' || existingInv.status === 'REFUNDED') {
+          throw new AppError(400, 'INVALID_INVOICE_STATUS', 'Cannot record payment for cancelled/refunded invoice');
+        }
+        if (!body.amount || body.amount <= 0) {
+          throw new AppError(400, 'INVALID_AMOUNT', 'Payment amount must be greater than 0');
         }
         const payment = await tx.payment.create({
           data: {
@@ -778,6 +790,26 @@ router.post(
             status: newDueAmount <= 0 ? 'PAID' : 'PARTIALLY_PAID',
           },
         });
+        if (newDueAmount <= 0) {
+          const todayStart = getIstDayBounds(new Date()).start;
+          if (existingInv.membershipId) {
+            const ms = await tx.memberMembership.findFirst({
+              where: { id: existingInv.membershipId, gymId },
+            });
+            if (ms && ms.status === 'PENDING' && new Date(ms.endDate).getTime() >= todayStart.getTime()) {
+              await tx.memberMembership.update({
+                where: { id: ms.id },
+                data: { status: 'ACTIVE' },
+              });
+            }
+          }
+          if (member.status === 'EXPIRED') {
+            await tx.member.update({
+              where: { id: member.id },
+              data: { status: 'ACTIVE' },
+            });
+          }
+        }
         return { member, invoice, payment };
       }
 
@@ -795,18 +827,12 @@ router.post(
 
       const extSettings = getExtendedSettings(gymId);
       const effectiveGstRate = extSettings.gstEnabled === false ? 0 : (body.gstRate || 0);
-      const rawSubtotal =
-        body.subtotal && body.subtotal > 0
-          ? body.subtotal
-          : planPrice > 0
-            ? planPrice
-            : body.amount;
-      const discount = Math.min(rawSubtotal, Math.max(0, body.discount || 0));
-      const subtotal = rawSubtotal;
+      const subtotal = planPrice;
+      const discount = Math.min(subtotal, Math.max(0, body.discount || 0));
       const taxable = Math.max(0, subtotal - discount);
       const gstAmount = Number(((taxable * effectiveGstRate) / 100).toFixed(2));
       const totalAmount = Number((taxable + gstAmount).toFixed(2));
-      const paidAmount = Math.max(0, Number(body.amount || 0));
+      const paidAmount = Math.min(totalAmount, Math.max(0, Number(body.amount || 0)));
       const isPaid = paidAmount > 0;
       const dueAmount = Math.max(0, Number((totalAmount - paidAmount).toFixed(2)));
       const invoiceNumber = `INV-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
@@ -903,7 +929,7 @@ router.post(
       module: 'payments',
       entityType: 'Payment',
       entityId: result.payment?.id ?? result.invoice.id,
-      entityName: `${result.member.fullName} · ₹${result.payment ? Number(result.payment.amount) : Number(result.invoice.totalAmount)} (${body.paymentStatus})`,
+      entityName: `${result.member.fullName} Â· â‚¹${result.payment ? Number(result.payment.amount) : Number(result.invoice.totalAmount)} (${body.paymentStatus})`,
       before: null,
       after: {
         memberId: result.member.id,
@@ -923,233 +949,6 @@ router.post(
   })
 );
 
-// PUT /api/billing/payments/:id (Edit payment & recalculate invoice dues/status)
-router.put(
-  '/payments/:id',
-  requireModulePermission('payments', 'edit', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT']),
-  asyncHandler(async (req, res) => {
-    const gymId = req.tenantGymId;
-    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
-
-    const paymentId = String(req.params.id);
-    const editSchema = z.object({
-      amount: z.coerce.number().positive(),
-      method: z.nativeEnum(PaymentMethod),
-      paidAt: z.string().optional(),
-      referenceNumber: z.string().max(120).optional().nullable(),
-      notes: z.string().max(500).optional().nullable(),
-    });
-    const body = editSchema.parse(req.body);
-
-    const existing = await prisma.payment.findFirst({
-      where: { id: paymentId, gymId },
-      include: { invoice: true },
-    });
-    if (!existing) throw new AppError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
-
-    const result = await prisma.$transaction(async (tx) => {
-      const updatedPayment = await tx.payment.update({
-        where: { id: paymentId },
-        data: {
-          amount: body.amount,
-          method: body.method,
-          ...(body.paidAt ? { paidAt: new Date(body.paidAt) } : {}),
-          referenceNumber: body.referenceNumber ?? null,
-          notes: body.notes ?? null,
-        },
-      });
-
-      const allPayments = await tx.payment.findMany({
-        where: { invoiceId: existing.invoiceId, status: 'COMPLETED' },
-      });
-      const totalPaid = Number(
-        allPayments.reduce((s, p) => s + Number(p.amount) - Number(p.refundedAmount ?? 0), 0).toFixed(2)
-      );
-      const totalAmount = Number(existing.invoice.totalAmount);
-      const dueAmount = Math.max(0, Number((totalAmount - totalPaid).toFixed(2)));
-      const status: InvoiceStatus =
-        dueAmount <= 0 ? 'PAID' : totalPaid > 0 ? 'PARTIALLY_PAID' : 'ISSUED';
-
-      const updatedInvoice = await tx.invoice.update({
-        where: { id: existing.invoiceId },
-        data: { paidAmount: totalPaid, dueAmount, status },
-      });
-
-      return { payment: updatedPayment, invoice: updatedInvoice };
-    });
-
-    logActivity({
-      gymId,
-      actorId: req.user!.sub,
-      actorName: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'PAYMENT_EDITED',
-      module: 'payments',
-      entityType: 'Payment',
-      entityId: paymentId,
-      entityName: `${existing.invoice.invoiceNumber} · ₹${body.amount}`,
-      before: { amount: Number(existing.amount), method: existing.method },
-      after: { amount: body.amount, method: body.method },
-      reason: body.notes ?? null,
-      ip: req.ip ?? '127.0.0.1',
-      device: String(req.headers['user-agent'] ?? 'Web').slice(0, 60),
-      isSuspicious: false,
-    });
-
-    res.json({ success: true, data: result });
-  })
-);
-
-// DELETE /api/billing/payments/:id (Soft-delete payment -> Recycle Bin + recalculate invoice)
-router.delete(
-  '/payments/:id',
-  requireModulePermission('payments', 'delete', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
-  asyncHandler(async (req, res) => {
-    const gymId = req.tenantGymId;
-    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
-
-    const paymentId = String(req.params.id);
-    const existing = await prisma.payment.findFirst({
-      where: { id: paymentId, gymId },
-      include: { invoice: true, member: true },
-    });
-    if (!existing) throw new AppError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
-
-    const updatedInvoice = await prisma.$transaction(async (tx) => {
-      await tx.payment.delete({ where: { id: paymentId } });
-      const remaining = await tx.payment.findMany({
-        where: { invoiceId: existing.invoiceId, status: 'COMPLETED' },
-      });
-      const totalPaid = Number(
-        remaining.reduce((s, p) => s + Number(p.amount) - Number(p.refundedAmount ?? 0), 0).toFixed(2)
-      );
-      const totalAmount = Number(existing.invoice.totalAmount);
-      const dueAmount = Math.max(0, Number((totalAmount - totalPaid).toFixed(2)));
-      const status: InvoiceStatus =
-        dueAmount <= 0 ? 'PAID' : totalPaid > 0 ? 'PARTIALLY_PAID' : 'ISSUED';
-
-      return tx.invoice.update({
-        where: { id: existing.invoiceId },
-        data: { paidAmount: totalPaid, dueAmount, status },
-      });
-    });
-
-    moveToRecycleBin(gymId, {
-      entityType: 'payment',
-      entityId: existing.id,
-      title: `${existing.member?.fullName || 'Member'} · ₹${Number(existing.amount)}`,
-      subtitle: `${existing.invoice.invoiceNumber} · ${existing.method}`,
-      payload: {
-        invoiceId: existing.invoiceId,
-        memberId: existing.memberId,
-        amount: Number(existing.amount),
-        method: existing.method,
-        paidAt: existing.paidAt,
-      },
-      deletedBy: req.user!.email,
-    });
-
-    logActivity({
-      gymId,
-      actorId: req.user!.sub,
-      actorName: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'PAYMENT_DELETED',
-      module: 'payments',
-      entityType: 'Payment',
-      entityId: existing.id,
-      entityName: `${existing.member?.fullName || 'Member'} · ₹${Number(existing.amount)}`,
-      before: { amount: Number(existing.amount), method: existing.method },
-      after: null,
-      reason: 'Deleted from payments',
-      ip: req.ip ?? '127.0.0.1',
-      device: String(req.headers['user-agent'] ?? 'Web').slice(0, 60),
-      isSuspicious: true,
-    });
-
-    res.json({ success: true, data: { deleted: true, invoice: updatedInvoice } });
-  })
-);
-
-// DELETE /api/billing/invoices/:id (Soft-delete invoice & its payments -> Recycle Bin)
-router.delete(
-  '/invoices/:id',
-  requireModulePermission('payments', 'delete', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
-  asyncHandler(async (req, res) => {
-    const gymId = req.tenantGymId;
-    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
-
-    const invoiceId = String(req.params.id);
-    const existing = await prisma.invoice.findFirst({
-      where: { id: invoiceId, gymId },
-      include: { member: true, payments: true },
-    });
-    if (!existing) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
-
-    await prisma.$transaction(async (tx) => {
-      for (const p of existing.payments) {
-        await tx.payment.delete({ where: { id: p.id } });
-      }
-      await tx.invoice.delete({ where: { id: invoiceId } });
-
-      if (existing.membershipId) {
-        await tx.memberMembership.update({
-          where: { id: existing.membershipId },
-          data: { status: 'CANCELLED' },
-        });
-        const remainingActive = await tx.memberMembership.count({
-          where: {
-            memberId: existing.memberId,
-            gymId,
-            status: 'ACTIVE',
-            endDate: { gte: new Date() },
-          },
-        });
-        if (remainingActive === 0) {
-          await tx.member.update({
-            where: { id: existing.memberId },
-            data: { status: 'EXPIRED' },
-          });
-        }
-      }
-    });
-
-    moveToRecycleBin(gymId, {
-      entityType: 'payment',
-      entityId: existing.id,
-      title: `${existing.member?.fullName || 'Member'} · ${existing.invoiceNumber}`,
-      subtitle: `Total ₹${Number(existing.totalAmount)} · Paid ₹${Number(existing.paidAmount)}`,
-      payload: {
-        invoiceNumber: existing.invoiceNumber,
-        memberId: existing.memberId,
-        totalAmount: Number(existing.totalAmount),
-        paidAmount: Number(existing.paidAmount),
-      },
-      deletedBy: req.user!.email,
-    });
-
-    logActivity({
-      gymId,
-      actorId: req.user!.sub,
-      actorName: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'INVOICE_DELETED',
-      module: 'payments',
-      entityType: 'Invoice',
-      entityId: existing.id,
-      entityName: `${existing.member?.fullName || 'Member'} · ${existing.invoiceNumber}`,
-      before: { totalAmount: Number(existing.totalAmount), paidAmount: Number(existing.paidAmount) },
-      after: null,
-      reason: 'Deleted from payments tab',
-      ip: req.ip ?? '127.0.0.1',
-      device: String(req.headers['user-agent'] ?? 'Web').slice(0, 60),
-      isSuspicious: true,
-    });
-
-    res.json({ success: true, data: { deleted: true } });
-  })
-);
-
 // POST /api/billing/payments/:id/refund
 router.post(
   '/payments/:id/refund',
@@ -1159,18 +958,21 @@ router.post(
     const paymentId = String(req.params.id);
     const { amount, reason } = refundSchema.parse(req.body);
 
-    const payment = await prisma.payment.findFirst({
-      where: { id: paymentId, ...(gymId ? { gymId } : {}) },
-      include: { invoice: true },
-    });
-    if (!payment) throw new AppError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
-
-    const refundable = Number(payment.amount) - Number(payment.refundedAmount);
-    if (amount > refundable) {
-      throw new AppError(400, 'REFUND_EXCEEDS_PAYMENT', `Maximum refundable amount is ${refundable}`);
-    }
-
     const result = await prisma.$transaction(async (tx) => {
+      const payment = await tx.payment.findFirst({
+        where: { id: paymentId, ...(gymId ? { gymId } : {}) },
+        include: { invoice: true },
+      });
+      if (!payment) throw new AppError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
+      if (payment.status !== 'COMPLETED') {
+        throw new AppError(400, 'INVALID_PAYMENT_STATUS', 'Only completed payments can be refunded');
+      }
+
+      const refundable = Number(payment.amount) - Number(payment.refundedAmount);
+      if (amount > refundable) {
+        throw new AppError(400, 'REFUND_EXCEEDS_PAYMENT', `Maximum refundable amount is ${refundable}`);
+      }
+
       const newRefunded = Number((Number(payment.refundedAmount) + amount).toFixed(2));
       const fullyRefunded = newRefunded >= Number(payment.amount);
 
@@ -1218,156 +1020,6 @@ router.post(
   })
 );
 
-// DELETE /api/billing/payments/:id (Soft-delete payment -> Recycle Bin + recalculate invoice)
-router.delete(
-  '/payments/:id',
-  requireModulePermission('payments', 'delete', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
-  asyncHandler(async (req, res) => {
-    const gymId = req.tenantGymId;
-    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
-
-    const paymentId = String(req.params.id);
-    const existing = await prisma.payment.findFirst({
-      where: { id: paymentId, gymId },
-      include: { invoice: true, member: true },
-    });
-    if (!existing) throw new AppError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
-
-    const updatedInvoice = await prisma.$transaction(async (tx) => {
-      await tx.payment.delete({ where: { id: paymentId } });
-      const remaining = await tx.payment.findMany({
-        where: { invoiceId: existing.invoiceId, status: 'COMPLETED' },
-      });
-      const totalPaid = Number(
-        remaining.reduce((s, p) => s + Number(p.amount) - Number(p.refundedAmount ?? 0), 0).toFixed(2)
-      );
-      const totalAmount = Number(existing.invoice.totalAmount);
-      const dueAmount = Math.max(0, Number((totalAmount - totalPaid).toFixed(2)));
-      const status: InvoiceStatus =
-        dueAmount <= 0 ? 'PAID' : totalPaid > 0 ? 'PARTIALLY_PAID' : 'ISSUED';
-
-      return tx.invoice.update({
-        where: { id: existing.invoiceId },
-        data: { paidAmount: totalPaid, dueAmount, status },
-      });
-    });
-
-    moveToRecycleBin(gymId, {
-      entityType: 'payment',
-      entityId: existing.id,
-      title: `${existing.member?.fullName || 'Member'} · ₹${Number(existing.amount)}`,
-      subtitle: `${existing.invoice.invoiceNumber} · ${existing.method}`,
-      payload: {
-        invoiceId: existing.invoiceId,
-        memberId: existing.memberId,
-        amount: Number(existing.amount),
-        method: existing.method,
-        paidAt: existing.paidAt,
-      },
-      deletedBy: req.user!.email,
-    });
-
-    logActivity({
-      gymId,
-      actorId: req.user!.sub,
-      actorName: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'PAYMENT_DELETED',
-      module: 'payments',
-      entityType: 'Payment',
-      entityId: existing.id,
-      entityName: `${existing.member?.fullName || 'Member'} · ₹${Number(existing.amount)}`,
-      before: { amount: Number(existing.amount), method: existing.method },
-      after: null,
-      reason: 'Deleted from payments',
-      ip: req.ip ?? '127.0.0.1',
-      device: String(req.headers['user-agent'] ?? 'Web').slice(0, 60),
-      isSuspicious: true,
-    });
-
-    res.json({ success: true, data: { deleted: true, invoice: updatedInvoice } });
-  })
-);
-
-// DELETE /api/billing/invoices/:id (Soft-delete invoice & its payments -> Recycle Bin)
-router.delete(
-  '/invoices/:id',
-  requireModulePermission('payments', 'delete', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
-  asyncHandler(async (req, res) => {
-    const gymId = req.tenantGymId;
-    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
-
-    const invoiceId = String(req.params.id);
-    const existing = await prisma.invoice.findFirst({
-      where: { id: invoiceId, gymId },
-      include: { member: true, payments: true },
-    });
-    if (!existing) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
-
-    await prisma.$transaction(async (tx) => {
-      for (const p of existing.payments) {
-        await tx.payment.delete({ where: { id: p.id } });
-      }
-      await tx.invoice.delete({ where: { id: invoiceId } });
-
-      if (existing.membershipId) {
-        await tx.memberMembership.update({
-          where: { id: existing.membershipId },
-          data: { status: 'CANCELLED' },
-        });
-        const remainingActive = await tx.memberMembership.count({
-          where: {
-            memberId: existing.memberId,
-            gymId,
-            status: 'ACTIVE',
-            endDate: { gte: new Date() },
-          },
-        });
-        if (remainingActive === 0) {
-          await tx.member.update({
-            where: { id: existing.memberId },
-            data: { status: 'EXPIRED' },
-          });
-        }
-      }
-    });
-
-    moveToRecycleBin(gymId, {
-      entityType: 'payment',
-      entityId: existing.id,
-      title: `${existing.member?.fullName || 'Member'} · ${existing.invoiceNumber}`,
-      subtitle: `Total ₹${Number(existing.totalAmount)} · Paid ₹${Number(existing.paidAmount)}`,
-      payload: {
-        invoiceNumber: existing.invoiceNumber,
-        memberId: existing.memberId,
-        totalAmount: Number(existing.totalAmount),
-        paidAmount: Number(existing.paidAmount),
-      },
-      deletedBy: req.user!.email,
-    });
-
-    logActivity({
-      gymId,
-      actorId: req.user!.sub,
-      actorName: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'INVOICE_DELETED',
-      module: 'payments',
-      entityType: 'Invoice',
-      entityId: existing.id,
-      entityName: `${existing.member?.fullName || 'Member'} · ${existing.invoiceNumber}`,
-      before: { totalAmount: Number(existing.totalAmount), paidAmount: Number(existing.paidAmount) },
-      after: null,
-      reason: 'Deleted from payments tab',
-      ip: req.ip ?? '127.0.0.1',
-      device: String(req.headers['user-agent'] ?? 'Web').slice(0, 60),
-      isSuspicious: true,
-    });
-
-    res.json({ success: true, data: { deleted: true } });
-  })
-);
-
 // POST /api/billing/razorpay/order
 router.post(
   '/razorpay/order',
@@ -1409,24 +1061,24 @@ router.post(
       throw new AppError(401, 'INVALID_RAZORPAY_SIGNATURE', 'Razorpay payment signature verification failed');
     }
 
-    const existingPayment = await prisma.payment.findUnique({
-      where: { razorpayPaymentId: body.razorpayPaymentId },
-    });
-    const invoice = await prisma.invoice.findFirst({
-      where: { id: body.invoiceId, ...(gymId ? { gymId } : {}) },
-    });
-    if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
-
-    if (existingPayment) {
-      res.json({ success: true, data: { payment: existingPayment, invoice, idempotent: true } });
-      return;
-    }
-
-    const amount = Number(invoice.dueAmount);
-    if (amount <= 0 || invoice.status === 'PAID') {
-      throw new AppError(400, 'INVOICE_ALREADY_PAID', 'Invoice has no pending balance');
-    }
     const result = await prisma.$transaction(async (tx) => {
+      const existingPayment = await tx.payment.findUnique({
+        where: { razorpayPaymentId: body.razorpayPaymentId },
+      });
+      const invoice = await tx.invoice.findFirst({
+        where: { id: body.invoiceId, ...(gymId ? { gymId } : {}) },
+      });
+      if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+      if (existingPayment) {
+        return { payment: existingPayment, invoice, idempotent: true };
+      }
+
+      const amount = Number(invoice.dueAmount);
+      if (amount <= 0 || invoice.status === 'PAID') {
+        throw new AppError(400, 'INVOICE_ALREADY_PAID', 'Invoice has no pending balance');
+      }
+
       const payment = await tx.payment.create({
         data: {
           gymId: invoice.gymId,
@@ -1455,156 +1107,6 @@ router.post(
     });
 
     res.json({ success: true, data: result });
-  })
-);
-
-// DELETE /api/billing/payments/:id (Soft-delete payment -> Recycle Bin + recalculate invoice)
-router.delete(
-  '/payments/:id',
-  requireModulePermission('payments', 'delete', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
-  asyncHandler(async (req, res) => {
-    const gymId = req.tenantGymId;
-    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
-
-    const paymentId = String(req.params.id);
-    const existing = await prisma.payment.findFirst({
-      where: { id: paymentId, gymId },
-      include: { invoice: true, member: true },
-    });
-    if (!existing) throw new AppError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
-
-    const updatedInvoice = await prisma.$transaction(async (tx) => {
-      await tx.payment.delete({ where: { id: paymentId } });
-      const remaining = await tx.payment.findMany({
-        where: { invoiceId: existing.invoiceId, status: 'COMPLETED' },
-      });
-      const totalPaid = Number(
-        remaining.reduce((s, p) => s + Number(p.amount) - Number(p.refundedAmount ?? 0), 0).toFixed(2)
-      );
-      const totalAmount = Number(existing.invoice.totalAmount);
-      const dueAmount = Math.max(0, Number((totalAmount - totalPaid).toFixed(2)));
-      const status: InvoiceStatus =
-        dueAmount <= 0 ? 'PAID' : totalPaid > 0 ? 'PARTIALLY_PAID' : 'ISSUED';
-
-      return tx.invoice.update({
-        where: { id: existing.invoiceId },
-        data: { paidAmount: totalPaid, dueAmount, status },
-      });
-    });
-
-    moveToRecycleBin(gymId, {
-      entityType: 'payment',
-      entityId: existing.id,
-      title: `${existing.member?.fullName || 'Member'} · ₹${Number(existing.amount)}`,
-      subtitle: `${existing.invoice.invoiceNumber} · ${existing.method}`,
-      payload: {
-        invoiceId: existing.invoiceId,
-        memberId: existing.memberId,
-        amount: Number(existing.amount),
-        method: existing.method,
-        paidAt: existing.paidAt,
-      },
-      deletedBy: req.user!.email,
-    });
-
-    logActivity({
-      gymId,
-      actorId: req.user!.sub,
-      actorName: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'PAYMENT_DELETED',
-      module: 'payments',
-      entityType: 'Payment',
-      entityId: existing.id,
-      entityName: `${existing.member?.fullName || 'Member'} · ₹${Number(existing.amount)}`,
-      before: { amount: Number(existing.amount), method: existing.method },
-      after: null,
-      reason: 'Deleted from payments',
-      ip: req.ip ?? '127.0.0.1',
-      device: String(req.headers['user-agent'] ?? 'Web').slice(0, 60),
-      isSuspicious: true,
-    });
-
-    res.json({ success: true, data: { deleted: true, invoice: updatedInvoice } });
-  })
-);
-
-// DELETE /api/billing/invoices/:id (Soft-delete invoice & its payments -> Recycle Bin)
-router.delete(
-  '/invoices/:id',
-  requireModulePermission('payments', 'delete', ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']),
-  asyncHandler(async (req, res) => {
-    const gymId = req.tenantGymId;
-    if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
-
-    const invoiceId = String(req.params.id);
-    const existing = await prisma.invoice.findFirst({
-      where: { id: invoiceId, gymId },
-      include: { member: true, payments: true },
-    });
-    if (!existing) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
-
-    await prisma.$transaction(async (tx) => {
-      for (const p of existing.payments) {
-        await tx.payment.delete({ where: { id: p.id } });
-      }
-      await tx.invoice.delete({ where: { id: invoiceId } });
-
-      if (existing.membershipId) {
-        await tx.memberMembership.update({
-          where: { id: existing.membershipId },
-          data: { status: 'CANCELLED' },
-        });
-        const remainingActive = await tx.memberMembership.count({
-          where: {
-            memberId: existing.memberId,
-            gymId,
-            status: 'ACTIVE',
-            endDate: { gte: new Date() },
-          },
-        });
-        if (remainingActive === 0) {
-          await tx.member.update({
-            where: { id: existing.memberId },
-            data: { status: 'EXPIRED' },
-          });
-        }
-      }
-    });
-
-    moveToRecycleBin(gymId, {
-      entityType: 'payment',
-      entityId: existing.id,
-      title: `${existing.member?.fullName || 'Member'} · ${existing.invoiceNumber}`,
-      subtitle: `Total ₹${Number(existing.totalAmount)} · Paid ₹${Number(existing.paidAmount)}`,
-      payload: {
-        invoiceNumber: existing.invoiceNumber,
-        memberId: existing.memberId,
-        totalAmount: Number(existing.totalAmount),
-        paidAmount: Number(existing.paidAmount),
-      },
-      deletedBy: req.user!.email,
-    });
-
-    logActivity({
-      gymId,
-      actorId: req.user!.sub,
-      actorName: req.user!.email,
-      actorRole: req.user!.role,
-      action: 'INVOICE_DELETED',
-      module: 'payments',
-      entityType: 'Invoice',
-      entityId: existing.id,
-      entityName: `${existing.member?.fullName || 'Member'} · ${existing.invoiceNumber}`,
-      before: { totalAmount: Number(existing.totalAmount), paidAmount: Number(existing.paidAmount) },
-      after: null,
-      reason: 'Deleted from payments tab',
-      ip: req.ip ?? '127.0.0.1',
-      device: String(req.headers['user-agent'] ?? 'Web').slice(0, 60),
-      isSuspicious: true,
-    });
-
-    res.json({ success: true, data: { deleted: true } });
   })
 );
 

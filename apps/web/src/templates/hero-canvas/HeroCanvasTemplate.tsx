@@ -32,9 +32,8 @@ import { SiteThemeProvider } from '@/components/site/SiteThemeProvider';
 import { SiteEnquiryForm } from '@/components/site/SiteEnquiryForm';
 import { SiteGalleryLightbox } from '@/components/site/SiteGalleryLightbox';
 import { SiteMachinesGrid } from '@/components/site/SiteMachinesGrid';
-import { SiteMobileCtaBar } from '@/components/site/SiteMobileCtaBar';
 import { LuxuryMobileBottomHeader, LuxurySiteHeader } from '@/components/site/LuxurySiteHeader';
-import LuxurySiteFooter from '@/components/site/LuxurySiteFooter';
+import LuxurySiteFooter, { safeHttpUrl } from '@/components/site/LuxurySiteFooter';
 import { RoyalAboutView } from '@/components/site/RoyalAboutView';
 
 interface CanvasSpec {
@@ -296,17 +295,17 @@ export function HeroCanvasTemplate({
     if (!rect.width) return;
     const startX = e.clientX;
     const startY = e.clientY;
-    const initX = Math.max(key === 'heroImage' ? -15 : -15, Math.min(key === 'heroImage' ? 15 : 65, layout[key]?.x ?? 0));
-    const initY = Math.max(key === 'heroImage' ? -15 : -18, Math.min(key === 'heroImage' ? 15 : 34, layout[key]?.y ?? 0));
+    const minX = -35;
+    const maxX = 35;
+    const minY = -35;
+    const maxY = 35;
+    const initX = Math.max(minX, Math.min(maxX, layout[key]?.x ?? 0));
+    const initY = Math.max(minY, Math.min(maxY, layout[key]?.y ?? 0));
     const initScale = layout[key]?.scale ?? 1;
 
     const onMove = (ev: PointerEvent) => {
       const dxCqw = ((ev.clientX - startX) / rect.width) * 100;
       const dyCqw = ((ev.clientY - startY) / rect.width) * 100;
-      const maxX = key === 'heroImage' ? 15 : 65;
-      const minX = -15;
-      const maxY = key === 'heroImage' ? 15 : 34;
-      const minY = key === 'heroImage' ? -15 : -18;
       const nextX = Math.max(minX, Math.min(maxX, Number((initX + dxCqw).toFixed(1))));
       const nextY = Math.max(minY, Math.min(maxY, Number((initY + dyCqw).toFixed(1))));
       onUpdateElementTransform(key, { x: nextX, y: nextY, scale: initScale });
@@ -314,10 +313,12 @@ export function HeroCanvasTemplate({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       captureEl.releasePointerCapture?.(e.pointerId);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const startResize = (key: HeroElementKey, dirX: -1 | 0 | 1, dirY: -1 | 0 | 1, e: React.PointerEvent<HTMLElement>) => {
@@ -369,11 +370,13 @@ export function HeroCanvasTemplate({
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       captureEl.releasePointerCapture?.(e.pointerId);
       document.body.style.userSelect = prevUserSelect;
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const startRotate = (key: HeroElementKey, e: React.PointerEvent) => {
@@ -399,9 +402,11 @@ export function HeroCanvasTemplate({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const startWidthResize = (key: HeroElementKey, side: 'left' | 'right', e: React.PointerEvent) => {
@@ -436,9 +441,11 @@ export function HeroCanvasTemplate({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const renderResizeHandles = (key: HeroElementKey) => {
@@ -1309,7 +1316,7 @@ export function HeroCanvasTemplate({
                 )}
                 <a
                   href={
-                    socialLinks.mapsUrl ||
+                    safeHttpUrl(socialLinks.mapsUrl) ||
                     `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address || gymProfile.name)}`
                   }
                   target="_blank"
@@ -1328,16 +1335,19 @@ export function HeroCanvasTemplate({
                     Open Map ↗
                   </span>
                 </a>
-                {contact.mapEmbedUrl && contact.mapEmbedUrl.includes('<iframe') === false && (
-                  <div className="r-embed-16-9 rounded-xl border border-[var(--site-border)]">
-                    <iframe
-                      src={contact.mapEmbedUrl}
-                      title={`${gymProfile.name} location map`}
-                      loading="lazy"
-                      referrerPolicy="no-referrer-when-downgrade"
-                    />
-                  </div>
-                )}
+                {(() => {
+                  const safeMapEmbedUrl = safeHttpUrl(contact.mapEmbedUrl);
+                  return safeMapEmbedUrl && !safeMapEmbedUrl.startsWith('#') ? (
+                    <div className="r-embed-16-9 rounded-xl border border-[var(--site-border)]">
+                      <iframe
+                        src={safeMapEmbedUrl}
+                        title={`${gymProfile.name} location map`}
+                        loading="lazy"
+                        referrerPolicy="no-referrer-when-downgrade"
+                      />
+                    </div>
+                  ) : null;
+                })()}
                 {timings && timings.length > 0 && (
                   <div className="border p-4 space-y-1.5 text-sm" style={{ borderRadius: 'var(--site-radius)', borderColor: 'color-mix(in srgb, var(--site-text) 12%, transparent)' }}>
                     <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--site-accent)' }}>Opening Hours</p>

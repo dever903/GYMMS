@@ -270,13 +270,28 @@ export default function BillingPage() {
     }
   };
 
-  const stopCamera = () => {
+  const stopCamera = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
     setCameraActive(false);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!acceptOpen) {
+      stopCamera();
+    }
+  }, [acceptOpen, stopCamera]);
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    };
+  }, []);
 
   const startCamera = async () => {
     try {
