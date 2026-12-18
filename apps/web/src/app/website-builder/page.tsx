@@ -593,6 +593,12 @@ export default function WebsiteBuilderPage() {
       </div>
 
       <div className="hidden lg:flex min-h-[100dvh] bg-[#0A1020] text-[#CDB4DB] flex-col">
+      {loading || !draft ? (
+        <div className="flex flex-1 items-center justify-center p-8 text-sm text-[#8996AD]">
+          {loading ? 'Loading Website Builder…' : 'Sign in to access Website Builder.'}
+        </div>
+      ) : (
+        <>
       {/* Full-Width Standalone Studio Top Bar (no admin sidebar) */}
       <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[#CDB4DB]/[0.08] bg-[#151F35]/95 backdrop-blur-md px-4 py-2.5 sm:px-6">
         <div className="flex items-center gap-3 min-w-0">
@@ -3056,6 +3062,8 @@ export default function WebsiteBuilderPage() {
         </div>
       )}
       </main>
+        </>
+      )}
       </div>
     </>
   );

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Dumbbell, Eye, EyeOff, ArrowRight } from 'lucide-react';
 import { getFirstAllowedRoute, useAuth } from '@/lib/auth-context';
 import { useToast } from '@/components/ui/Toast';
+import { InstallAppButton } from '@/components/pwa/PwaInstallPrompt';
 import { ApiError } from '@/lib/api';
 
 export default function LoginPage() {
@@ -143,6 +144,10 @@ export default function LoginPage() {
               Create workspace
             </Link>
           </div>
+        </div>
+
+        <div className="mt-4">
+          <InstallAppButton variant="full" />
         </div>
       </div>
     </div>

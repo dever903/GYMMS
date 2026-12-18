@@ -264,8 +264,161 @@ export default function ExpiredMembersPage() {
               />
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+            <>
+              <div className="md:hidden divide-y divide-[#CDB4DB]/[0.06]">
+                {filtered.map((m) => {
+                  const showPayDue = (m.pendingDue > 0 || (m.inactiveDueAmount ?? 0) > 0) && canCollect;
+                  const showRenew = canRenew || canCollect;
+                  const hasActions = !hidePhone || showPayDue || showRenew;
+                  return (
+                    <div
+                      key={m.id}
+                      className={`p-4 ${
+                        m.isLongInactive ? 'bg-amber-500/[0.04] border-l-2 border-l-amber-400/70' : ''
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (m.photoUrl) {
+                              setPreviewPhoto({
+                                src: m.photoUrl,
+                                name: m.fullName,
+                                subtitle: m.memberCode,
+                              });
+                            }
+                          }}
+                          className={m.photoUrl ? 'cursor-zoom-in shrink-0' : 'cursor-default shrink-0'}
+                        >
+                          <Avatar name={m.fullName} src={m.photoUrl} sizeClass="h-9 w-9" textClass="text-xs" />
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <Link
+                            href={`/members/${m.id}`}
+                            className="block font-semibold text-[#CDB4DB] break-words leading-snug hover:text-[#ffc8dd]"
+                          >
+                            {m.fullName}
+                          </Link>
+                          <p className="mt-0.5 font-mono text-xs text-[#8996AD] truncate">{m.memberCode}</p>
+                        </div>
+                        <div className="shrink-0">
+                          {m.isLongInactive ? (
+                            <span className="inline-flex rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-300 tabular-nums">
+                              Inactive · 20+ days ({m.daysExpired}d)
+                            </span>
+                          ) : m.daysExpired === 0 && m.pendingDue > 0 ? (
+                            <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
+                              Fee due
+                            </span>
+                          ) : (
+                            <span className="inline-flex rounded-full border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 text-xs font-semibold text-rose-300 tabular-nums">
+                              {m.daysExpired} day{m.daysExpired === 1 ? '' : 's'} ago
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-[#8996AD]">Phone</p>
+                          <p className="text-[#CDB4DB] tabular-nums truncate">{m.phone}</p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-[#8996AD]">Plan &amp; expiry</p>
+                          <p className="font-medium text-[#CDB4DB] truncate">{m.planName}</p>
+                          <p className="text-[11px] text-[#8996AD] tabular-nums">
+                            {m.endDate ? formatDate(m.endDate) : 'Expired'}
+                          </p>
+                        </div>
+                        {!hideDues && (
+                          <div className="min-w-0 col-span-2 tabular-nums">
+                            <p className="text-[11px] text-[#8996AD]">Pending due</p>
+                            {m.isLongInactive ? (
+                              <div>
+                                <p className="font-medium text-[#8996AD]">
+                                  Inactive due: {formatCurrency(m.inactiveDueAmount ?? 0)}
+                                </p>
+                                <p className="text-[11px] text-[#8996AD]/80">Not counted in totals</p>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span className="text-emerald-400">
+                                  Paid {formatCurrency(m.paidAmount ?? 0)}
+                                </span>
+                                <span className="font-semibold text-amber-300">
+                                  Due {formatCurrency(m.pendingDue)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {hasActions && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          {!hidePhone && (
+                            <>
+                              <a
+                                href={`tel:${m.rawPhone || m.phone}`}
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#CDB4DB]/[0.12] bg-[#151F35] px-3 py-1.5 text-xs font-medium text-[#CDB4DB]"
+                              >
+                                <Phone className="h-3.5 w-3.5" />
+                                <span>Call</span>
+                              </a>
+                              <a
+                                href={buildWhatsappHref(m)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                <span>WhatsApp</span>
+                              </a>
+                            </>
+                          )}
+                          {showPayDue && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollectTarget({
+                                  id: m.id,
+                                  fullName: m.fullName,
+                                  dueAmount: m.isLongInactive ? (m.inactiveDueAmount ?? 0) : m.pendingDue,
+                                })
+                              }
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#D1F568] px-3 py-1.5 text-xs font-semibold text-[#0A1020]"
+                            >
+                              <IndianRupee className="h-3.5 w-3.5" />
+                              <span>Pay Due</span>
+                            </button>
+                          )}
+                          {showRenew && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRenewTarget({
+                                  id: m.id,
+                                  fullName: m.fullName,
+                                  phone: m.phone,
+                                  currentEndDate: m.endDate,
+                                })
+                              }
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#ffc8dd] px-3 py-1.5 text-xs font-semibold text-[#0A1020]"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              <span>Renew</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-sm">
                 <thead className="border-b border-[#CDB4DB]/[0.08] bg-[#151F35] text-xs text-[#8996AD]">
                   <tr>
                     <th className="px-4 py-3">Member</th>
@@ -413,7 +566,8 @@ export default function ExpiredMembersPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       </div>

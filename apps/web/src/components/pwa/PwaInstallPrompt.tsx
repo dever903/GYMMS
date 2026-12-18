@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Download, ExternalLink, PlusSquare, Share, Smartphone, X } from 'lucide-react';
+import { Download, ExternalLink, MoreVertical, PlusSquare, Share, Smartphone, X } from 'lucide-react';
 import { useMotionPrefs } from '@/lib/motion-prefs';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -10,7 +10,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
-type PromptMode = 'chromium' | 'ios-safari' | 'ios-inapp' | null;
+type PromptMode = 'chromium' | 'ios-safari' | 'ios-inapp' | 'android-manual' | null;
 
 const DISMISS_KEY = 'gymos_pwa_dismissed_at';
 const COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
@@ -46,11 +46,44 @@ function detectIosState(): 'ios-safari' | 'ios-inapp' | null {
 
 export function PwaInstallPrompt() {
   const [mode, setMode] = useState<PromptMode>(null);
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installing, setInstalling] = useState(false);
+  const deferredPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
+  const installingRef = useRef(false);
   const prefersReduced = useReducedMotion();
   const { reduceAnimations } = useMotionPrefs();
   const shouldReduce = Boolean(prefersReduced || reduceAnimations);
+
+  const dismiss = React.useCallback(() => {
+    try {
+      localStorage.setItem(DISMISS_KEY, String(Date.now()));
+    } catch {
+      // ignore storage errors
+    }
+    setMode(null);
+    deferredPromptRef.current = null;
+  }, []);
+
+  const handleInstallClick = React.useCallback(async () => {
+    const promptEvent = deferredPromptRef.current;
+    if (!promptEvent || installingRef.current) return;
+    installingRef.current = true;
+    setInstalling(true);
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice.outcome === 'accepted') {
+        setMode(null);
+      } else {
+        dismiss();
+      }
+      deferredPromptRef.current = null;
+    } catch {
+      dismiss();
+    } finally {
+      installingRef.current = false;
+      setInstalling(false);
+    }
+  }, [dismiss]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -61,65 +94,53 @@ export function PwaInstallPrompt() {
       });
     }
 
-    if (isStandaloneMode() || isDismissedRecently()) {
+    if (isStandaloneMode()) {
       return;
     }
 
     const iosState = detectIosState();
-    if (iosState) {
+    if (iosState && !isDismissedRecently()) {
       setMode(iosState);
-      return;
     }
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
-      if (isStandaloneMode() || isDismissedRecently()) return;
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setMode('chromium');
+      if (isStandaloneMode()) return;
+      deferredPromptRef.current = e as BeforeInstallPromptEvent;
+      if (!isDismissedRecently()) {
+        setMode('chromium');
+      }
     };
 
     const onAppInstalled = () => {
-      setDeferredPrompt(null);
+      deferredPromptRef.current = null;
       setMode(null);
+    };
+
+    const onOpenInstall = () => {
+      if (isStandaloneMode()) return;
+      if (deferredPromptRef.current) {
+        void handleInstallClick();
+        return;
+      }
+      const currentIos = detectIosState();
+      if (currentIos) {
+        setMode(currentIos);
+        return;
+      }
+      setMode('android-manual');
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onAppInstalled);
+    window.addEventListener('gymos:open-install', onOpenInstall);
 
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onAppInstalled);
+      window.removeEventListener('gymos:open-install', onOpenInstall);
     };
-  }, []);
-
-  const dismiss = () => {
-    try {
-      localStorage.setItem(DISMISS_KEY, String(Date.now()));
-    } catch {
-      // ignore storage errors
-    }
-    setMode(null);
-    setDeferredPrompt(null);
-  };
-
-  const handleInstallClick = async () => {
-    if (!deferredPrompt || installing) return;
-    setInstalling(true);
-    try {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        setMode(null);
-      } else {
-        dismiss();
-      }
-      setDeferredPrompt(null);
-    } catch {
-      dismiss();
-    } finally {
-      setInstalling(false);
-    }
-  };
+  }, [handleInstallClick]);
 
   return (
     <AnimatePresence>
@@ -152,7 +173,9 @@ export function PwaInstallPrompt() {
                       ? 'Fast, full-screen access from your home screen'
                       : mode === 'ios-inapp'
                         ? 'Open in Safari to install on iOS'
-                        : 'Add to your iPhone or iPad home screen'}
+                        : mode === 'android-manual'
+                          ? 'Install from Chrome or Edge menu'
+                          : 'Add to your iPhone or iPad home screen'}
                   </p>
                 </div>
               </div>
@@ -219,9 +242,81 @@ export function PwaInstallPrompt() {
                 </div>
               </div>
             )}
+            {mode === 'android-manual' && (
+              <div className="mt-3 space-y-2 rounded-xl border border-[#CDB4DB]/[0.1] bg-[#1B2942] p-3 text-xs text-[#CDB4DB]">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#151F35] text-[#ffc8dd]">
+                    <MoreVertical className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <span>
+                    1. Tap the <strong className="font-semibold text-white">More menu (⋮)</strong> in Chrome or Edge
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#151F35] text-[#D1F568]">
+                    <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <span>
+                    2. Tap <strong className="font-semibold text-white">Install app</strong> or <strong className="font-semibold text-white">Add to Home screen</strong>
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </motion.aside>
       )}
     </AnimatePresence>
+  );
+}
+
+export interface InstallAppButtonProps {
+  variant?: 'compact' | 'full';
+  className?: string;
+}
+
+export function InstallAppButton({ variant = 'compact', className = '' }: InstallAppButtonProps) {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (isStandaloneMode()) return;
+    setVisible(true);
+
+    const onAppInstalled = () => setVisible(false);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => window.removeEventListener('appinstalled', onAppInstalled);
+  }, []);
+
+  if (!visible) return null;
+
+  const handleClick = () => {
+    window.dispatchEvent(new CustomEvent('gymos:open-install'));
+  };
+
+  if (variant === 'full') {
+    return (
+      <button
+        type="button"
+        onClick={handleClick}
+        className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#CDB4DB]/[0.14] bg-[#151F35] px-4 py-2.5 text-sm font-medium text-[#CDB4DB] hover:border-[#ffc8dd]/40 hover:bg-[#1B2942] hover:text-white active:scale-[0.98] transition-all ${className}`}
+      >
+        <Download className="h-4 w-4 text-[#ffc8dd] shrink-0" strokeWidth={1.75} />
+        <span>Install GYM OS App</span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      aria-label="Install GYM OS App"
+      title="Install GYM OS App"
+      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#CDB4DB]/[0.12] bg-[#1B2942] px-2.5 py-1.5 text-xs font-medium text-[#CDB4DB] hover:border-[#ffc8dd]/40 hover:text-white active:scale-[0.98] transition-all whitespace-nowrap ${className}`}
+    >
+      <Download className="h-3.5 w-3.5 text-[#ffc8dd] shrink-0" strokeWidth={1.75} />
+      <span>
+        Install<span className="hidden sm:inline"> App</span>
+      </span>
+    </button>
   );
 }

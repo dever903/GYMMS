@@ -42,6 +42,7 @@ import { apiFetch } from '@/lib/api';
 import { Avatar } from '@/components/ui/Avatar';
 import { GlobalMemberSearch } from '@/components/dashboard/GlobalMemberSearch';
 import { prepareWebsiteBuilderHandoff } from '@/lib/api';
+import { InstallAppButton } from '@/components/pwa/PwaInstallPrompt';
 import { MemberSearchResult } from '@/types/dashboard';
 
 interface NavItem {
@@ -415,7 +416,10 @@ export function AppShell({
         })}
       </nav>
 
-      <div className="border-t border-[#CDB4DB]/[0.08] p-3">
+      <div className="space-y-2 border-t border-[#CDB4DB]/[0.08] p-3">
+        <div className="lg:hidden">
+          <InstallAppButton variant="compact" className="w-full justify-center py-2" />
+        </div>
         <div className="flex items-center justify-between gap-2 rounded-xl bg-[#1B2942] border border-[#CDB4DB]/[0.08] px-3 py-2.5">
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-[#CDB4DB]">
@@ -583,6 +587,8 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <InstallAppButton variant="compact" />
+
             {/* Notification bell */}
             <div ref={notifRef} className="relative">
               <button

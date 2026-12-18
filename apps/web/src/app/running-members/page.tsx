@@ -195,8 +195,88 @@ export default function RunningMembersPage() {
               />
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+            <>
+              <div className="md:hidden divide-y divide-[#CDB4DB]/[0.06]">
+                {filtered.map((m) => (
+                  <div key={m.membershipId} className="p-4">
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (m.photoUrl) {
+                            setPreviewPhoto({
+                              src: m.photoUrl,
+                              name: m.fullName,
+                              subtitle: m.memberCode,
+                            });
+                          }
+                        }}
+                        className={m.photoUrl ? 'cursor-zoom-in shrink-0' : 'cursor-default shrink-0'}
+                      >
+                        <Avatar name={m.fullName} src={m.photoUrl} sizeClass="h-9 w-9" textClass="text-xs" />
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <Link
+                          href={`/members/${m.id}`}
+                          className="block font-semibold text-[#CDB4DB] break-words leading-snug hover:text-[#ffc8dd]"
+                        >
+                          {m.fullName}
+                        </Link>
+                        <p className="mt-0.5 font-mono text-xs text-[#8996AD] truncate">{m.memberCode}</p>
+                      </div>
+                      <span className="shrink-0 inline-flex rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300 tabular-nums">
+                        {m.daysLeft} day{m.daysLeft === 1 ? '' : 's'}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-[#8996AD]">Plan</p>
+                        <p className="font-medium text-[#CDB4DB] truncate">{m.planName}</p>
+                      </div>
+                      {!hidePhone && (
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-[#8996AD]">Phone</p>
+                          <p className="text-[#CDB4DB] tabular-nums truncate">{m.phone}</p>
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-[#8996AD]">Start date</p>
+                        <p className="text-[#CDB4DB] tabular-nums">{formatDate(m.startDate)}</p>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-[#8996AD]">End date</p>
+                        <p className="text-[#CDB4DB] tabular-nums">{formatDate(m.endDate)}</p>
+                      </div>
+                      <div className="min-w-0 col-span-2">
+                        <p className="text-[11px] text-[#8996AD]">Paid / Due</p>
+                        <p className="tabular-nums">
+                          <span className="text-emerald-400 font-medium">{formatCurrency(m.paidAmount)}</span>
+                          {!hideDues && m.dueAmount > 0 && (
+                            <span className="ml-2 text-amber-300">Due {formatCurrency(m.dueAmount)}</span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    {canEdit && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditDates(m)}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#CDB4DB]/[0.12] bg-[#151F35] px-3 py-1.5 text-xs font-medium text-[#CDB4DB] hover:border-[#ffc8dd]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Edit dates</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-sm">
                 <thead className="border-b border-[#CDB4DB]/[0.08] bg-[#151F35] text-xs text-[#8996AD]">
                   <tr>
                     <th className="px-4 py-3">Member</th>
@@ -268,7 +348,8 @@ export default function RunningMembersPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       </div>
