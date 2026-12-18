@@ -750,6 +750,8 @@ export default function SettingsPage() {
                         const res = await apiFetch<{
                           sent: boolean;
                           recipient: string;
+                          error?: string;
+                          message?: string;
                           summary: {
                             todayRevenue: number;
                             pendingDueTotal: number;
@@ -771,14 +773,22 @@ export default function SettingsPage() {
                         } else {
                           toast({
                             title: 'Report generated, but email delivery failed',
-                            description: 'Check Brevo sender/key in Super Admin Mail Center.',
+                            description:
+                              res.error ||
+                              res.message ||
+                              'Check Brevo sender/key in Super Admin Mail Center.',
                             variant: 'error',
                           });
                         }
                       } catch (err) {
                         toast({
                           title: 'Failed to send daily report',
-                          description: err instanceof ApiError ? err.message : undefined,
+                          description:
+                            err instanceof ApiError
+                              ? err.message
+                              : err instanceof Error
+                                ? err.message
+                                : 'Could not reach email service. Please try again.',
                           variant: 'error',
                         });
                       } finally {

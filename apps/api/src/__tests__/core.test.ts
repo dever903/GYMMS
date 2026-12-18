@@ -77,6 +77,9 @@ describe('RBAC & Tenant Isolation Middleware', () => {
       status: 'ACTIVE',
       createdAt: new Date(),
     } as never);
+    vi.spyOn(prisma.user, 'findUnique').mockResolvedValueOnce({
+      isActive: true,
+    } as never);
     const token = signAccessToken({
       sub: 'user-2',
       gymId: 'gym-alpha',

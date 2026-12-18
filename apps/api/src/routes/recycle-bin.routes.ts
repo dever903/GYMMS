@@ -10,6 +10,7 @@ import {
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireModulePermission, requireTenant } from '../middleware/auth';
 import { AppError, asyncHandler } from '../utils/errors';
+import { computeAutoMemberStatus } from '../utils/member-status';
 
 const router = Router();
 router.use(requireAuth, requireTenant);
@@ -23,13 +24,25 @@ const purgeSchema = z.object({
 });
 
 async function restoreItemToDb(gymId: string, id: string, actorEmail: string, actorId: string, actorRole: string, ip: string) {
-  const item = popRecycleItem(gymId, id);
+  const item = listRecycleBin(gymId).find((r) => r.id === id);
   if (!item) return null;
 
   if (item.entityType === 'member') {
+    const member = await prisma.member.findFirst({
+      where: { id: item.entityId, gymId },
+      include: { memberships: true },
+    });
+    if (!member) {
+      throw new AppError(404, 'MEMBER_NOT_FOUND', 'Member record no longer exists in database');
+    }
+    const autoStatus = computeAutoMemberStatus({
+      currentStatus: member.status === 'ARCHIVED' ? 'ACTIVE' : member.status,
+      isManualOverride: false,
+      memberships: member.memberships,
+    });
     await prisma.member.update({
       where: { id: item.entityId },
-      data: { status: 'ACTIVE', archivedAt: null },
+      data: { status: autoStatus, archivedAt: null },
     });
   } else if (item.entityType === 'plan') {
     await prisma.membershipPlan.update({
@@ -38,7 +51,15 @@ async function restoreItemToDb(gymId: string, id: string, actorEmail: string, ac
     });
   } else if (item.entityType === 'spend') {
     restoreSpendFromRecycle(item);
+  } else {
+    throw new AppError(
+      400,
+      'UNSUPPORTED_RESTORE',
+      `Restoring "${item.entityType}" records from the recycle bin is not supported.`
+    );
   }
+
+  popRecycleItem(gymId, id);
 
   logActivity({
     gymId,

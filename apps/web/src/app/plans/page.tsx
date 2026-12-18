@@ -213,13 +213,15 @@ export default function PlansPage() {
           title="No membership plans"
           description="Create your first membership plan so front-desk staff can enroll members."
           action={
-            <button
-              type="button"
-              onClick={openCreate}
-              className="rounded-lg bg-[#ffc8dd] px-4 py-2 text-sm font-medium text-[#0A1020] hover:opacity-90"
-            >
-              Create plan
-            </button>
+            canAddPlan ? (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="rounded-lg bg-[#ffc8dd] px-4 py-2 text-sm font-medium text-[#0A1020] hover:opacity-90"
+              >
+                Create plan
+              </button>
+            ) : undefined
           }
         />
       ) : (

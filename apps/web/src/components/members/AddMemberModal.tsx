@@ -78,6 +78,7 @@ export function AddMemberModal({ open, onClose, onSuccess }: AddMemberModalProps
   const [discountType, setDiscountType] = useState<'INR' | 'PCT'>('INR');
   const [discountVal, setDiscountVal] = useState('');
   const [paidAmount, setPaidAmount] = useState('');
+  const [paidManuallyEdited, setPaidManuallyEdited] = useState(false);
   const [dueDate, setDueDate] = useState('');
   const [paymentMode, setPaymentMode] = useState('UPI');
   const [paymentDate, setPaymentDate] = useState(() => toIstDateInput(new Date()));
@@ -151,11 +152,10 @@ export function AddMemberModal({ open, onClose, onSuccess }: AddMemberModalProps
   const balanceDue = Math.max(0, finalAmount - paidNum);
 
   useEffect(() => {
-    if (selectedPlan) {
+    if (selectedPlan && !paidManuallyEdited) {
       setPaidAmount(String(finalAmount));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planId]);
+  }, [selectedPlan, finalAmount, paidManuallyEdited]);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -231,10 +231,10 @@ export function AddMemberModal({ open, onClose, onSuccess }: AddMemberModalProps
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (duplicateMember) {
+    if (duplicateMember && !emergencyContactRelation.trim()) {
       toast({
         title: 'Duplicate phone number',
-        description: `Phone already belongs to ${duplicateMember.fullName}.`,
+        description: `Phone belongs to ${duplicateMember.fullName}. Enter a relation to share this number.`,
         variant: 'error',
       });
       return;
@@ -297,15 +297,30 @@ export function AddMemberModal({ open, onClose, onSuccess }: AddMemberModalProps
 
   const resetAndClose = () => {
     stopCamera();
+    const todayYmd = toIstDateInput(new Date());
     setReceipt(null);
     setFullName('');
     setPhone('');
+    setDuplicateMember(null);
     setEmail('');
     setGender('');
     setMemberCode('');
+    setEmergencyContactName('');
+    setEmergencyContactPhone('');
+    setEmergencyContactRelation('');
     setPhotoUrl('');
     setPlanId('');
+    setJoinedAt(todayYmd);
+    setStartDate(todayYmd);
+    setEndDate('');
+    setTrainerId('');
+    setDiscountType('INR');
+    setDiscountVal('');
     setPaidAmount('');
+    setPaidManuallyEdited(false);
+    setDueDate('');
+    setPaymentMode('UPI');
+    setPaymentDate(todayYmd);
     setNotes('');
     onClose();
   };
@@ -612,7 +627,10 @@ export function AddMemberModal({ open, onClose, onSuccess }: AddMemberModalProps
                   </label>
                   <select
                     value={planId}
-                    onChange={(e) => setPlanId(e.target.value)}
+                    onChange={(e) => {
+                      setPlanId(e.target.value);
+                      setPaidManuallyEdited(false);
+                    }}
                     className="mt-1 w-full rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#0A1020] px-3 py-2 text-sm"
                   >
                     <option value="">No plan (create profile only)</option>
@@ -708,7 +726,10 @@ export function AddMemberModal({ open, onClose, onSuccess }: AddMemberModalProps
                         min="0"
                         max={finalAmount}
                         value={paidAmount}
-                        onChange={(e) => setPaidAmount(e.target.value)}
+                        onChange={(e) => {
+                          setPaidManuallyEdited(true);
+                          setPaidAmount(e.target.value);
+                        }}
                         className="mt-1 w-full rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#0A1020] px-2.5 py-1.5 text-sm tabular-nums"
                       />
                     </div>
@@ -782,7 +803,7 @@ export function AddMemberModal({ open, onClose, onSuccess }: AddMemberModalProps
             </button>
             <button
               type="submit"
-              disabled={saving || Boolean(duplicateMember)}
+              disabled={saving || (Boolean(duplicateMember) && !emergencyContactRelation.trim())}
               className="rounded-lg bg-[#ffc8dd] px-5 py-2 text-sm font-medium text-[#0A1020] hover:bg-[#ffc8dd] disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Save member & generate receipt'}

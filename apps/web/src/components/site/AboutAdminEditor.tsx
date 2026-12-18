@@ -35,10 +35,9 @@ export function AboutAdminEditor({
 
   const about = draft?.about || {};
   const owner = { ...DEFAULT_OWNER_PROFILE, ...(about.owner || {}) };
-  const teamProfiles: AboutTrainerProfile[] =
-    Array.isArray(about.teamProfiles) && about.teamProfiles.length > 0
-      ? about.teamProfiles
-      : DEFAULT_SAMPLE_TRAINERS;
+  const teamProfiles: AboutTrainerProfile[] = Array.isArray(about.teamProfiles)
+    ? about.teamProfiles
+    : DEFAULT_SAMPLE_TRAINERS;
   const stats =
     Array.isArray(about.stats) && about.stats.length >= 4
       ? about.stats

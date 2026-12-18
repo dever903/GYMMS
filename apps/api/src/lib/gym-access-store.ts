@@ -216,6 +216,16 @@ export function evaluateGymAccess(gymId: string, gymCreatedAt?: Date): GymAccess
   if (rec.unlockFrom || rec.unlockUntil) {
     const fromMs = rec.unlockFrom ? new Date(rec.unlockFrom).getTime() : 0;
     const untilMs = rec.unlockUntil ? new Date(rec.unlockUntil).getTime() : Number.POSITIVE_INFINITY;
+    if (Number.isNaN(fromMs) || Number.isNaN(untilMs)) {
+      return {
+        locked: true,
+        reason: rec.accessStatus === 'ACTIVE_PLAN' ? 'PLAN_EXPIRED' : 'TRIAL_EXPIRED',
+        message: `Your gym access window is invalid. Contact Admin at ${ADMIN_CONTACT_PHONE}.`,
+        daysRemaining: 0,
+        status: 'EXPIRED',
+        record: rec,
+      };
+    }
     if (now >= fromMs && now <= untilMs) {
       const daysRemaining = Number.isFinite(untilMs)
         ? Math.max(0, Math.ceil((untilMs - now) / (24 * 60 * 60 * 1000)))
@@ -247,7 +257,7 @@ export function evaluateGymAccess(gymId: string, gymCreatedAt?: Date): GymAccess
   if (rec.accessStatus === 'ACTIVE_PLAN' && rec.planEndsAt) {
     const startMs = rec.planStartsAt ? new Date(rec.planStartsAt).getTime() : 0;
     const endMs = new Date(rec.planEndsAt).getTime();
-    if (now < startMs || now > endMs) {
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || now < startMs || now > endMs) {
       return {
         locked: true,
         reason: 'PLAN_EXPIRED',
@@ -269,7 +279,7 @@ export function evaluateGymAccess(gymId: string, gymCreatedAt?: Date): GymAccess
 
   // Default 10-day Free Trial
   const trialEndMs = new Date(rec.trialEndsAt).getTime();
-  if (now > trialEndMs) {
+  if (Number.isNaN(trialEndMs) || now > trialEndMs) {
     return {
       locked: true,
       reason: 'TRIAL_EXPIRED',

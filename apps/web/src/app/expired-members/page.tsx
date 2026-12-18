@@ -322,7 +322,9 @@ export default function ExpiredMembersPage() {
                       <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                         <div className="min-w-0">
                           <p className="text-[11px] text-[#8996AD]">Phone</p>
-                          <p className="text-[#CDB4DB] tabular-nums truncate">{m.phone}</p>
+                          <p className="text-[#CDB4DB] tabular-nums truncate">
+                            {hidePhone ? `••••••${String(m.phone || '').slice(-4)}` : m.phone}
+                          </p>
                         </div>
                         <div className="min-w-0">
                           <p className="text-[11px] text-[#8996AD]">Plan &amp; expiry</p>
@@ -462,7 +464,9 @@ export default function ExpiredMembersPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-[#CDB4DB] tabular-nums">{m.phone}</td>
+                      <td className="px-4 py-3 text-xs text-[#CDB4DB] tabular-nums">
+                        {hidePhone ? `••••••${String(m.phone || '').slice(-4)}` : m.phone}
+                      </td>
                       <td className="px-4 py-3">
                         <p className="text-xs font-medium text-[#CDB4DB]">{m.planName}</p>
                         <p className="text-xs text-[#8996AD]">

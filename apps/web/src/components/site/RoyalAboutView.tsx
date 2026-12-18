@@ -32,6 +32,7 @@ import {
   SILHOUETTE_DATA_URL,
 } from '@/lib/about-defaults';
 import type { AboutTrainerProfile, SiteData, WebsitePageKey } from '@/lib/website-types';
+import { safeHttpUrl } from '@/components/site/LuxurySiteFooter';
 import './luxury-chrome.css';
 
 interface RoyalAboutViewProps {
@@ -211,7 +212,7 @@ export function RoyalAboutView({
   const phone = contact.phone || gymProfile.phone || '+91 98765 43210';
   const whatsappClean = (socialLinks.whatsapp || phone).replace(/\D/g, '');
   const mapsHref =
-    socialLinks.mapsUrl ||
+    safeHttpUrl(socialLinks.mapsUrl) ||
     `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(contact.address || gymProfile.address || gymName)}`;
 
   // Spotlight mouse tracker for cards
@@ -275,6 +276,8 @@ export function RoyalAboutView({
         ? about.owner.achievements
         : DEFAULT_OWNER_PROFILE.achievements,
   };
+  const ownerInstagramHref = safeHttpUrl(owner.instagram);
+  const ownerYoutubeHref = safeHttpUrl(owner.youtube);
 
   const statsList =
     about.stats && about.stats.length >= 4
@@ -282,7 +285,7 @@ export function RoyalAboutView({
       : DEFAULT_ABOUT_STATS.map((def, idx) => about.stats?.[idx] || def);
 
   const trainerProfiles: AboutTrainerProfile[] = useMemo(() => {
-    if (about.teamProfiles && about.teamProfiles.length > 0) {
+    if (Array.isArray(about.teamProfiles)) {
       return [...about.teamProfiles].sort((a, b) => a.order - b.order);
     }
     if (trainers && trainers.length > 0) {
@@ -533,9 +536,9 @@ export function RoyalAboutView({
                   <span className="relative z-10">Contact Owner</span>
                 </Link>
 
-                {owner.instagram && (
+                {ownerInstagramHref && (
                   <a
-                    href={owner.instagram}
+                    href={ownerInstagramHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label="Owner Instagram"
@@ -555,9 +558,9 @@ export function RoyalAboutView({
                     <MessageCircle className="h-4 w-4" />
                   </a>
                 )}
-                {owner.youtube && (
+                {ownerYoutubeHref && (
                   <a
-                    href={owner.youtube}
+                    href={ownerYoutubeHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label="Owner YouTube"
@@ -1067,17 +1070,20 @@ export function RoyalAboutView({
                   <span>Book Session on WhatsApp</span>
                 </a>
               )}
-              {activeTrainer.instagram && (
-                <a
-                  href={activeTrainer.instagram}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[var(--site-border)] px-4 py-2.5 text-sm font-semibold text-[var(--site-text)] hover:border-[var(--site-primary)]"
-                >
-                  <Instagram className="h-4 w-4" />
-                  <span>Instagram</span>
-                </a>
-              )}
+              {(() => {
+                const trainerInstagramHref = safeHttpUrl(activeTrainer.instagram);
+                return trainerInstagramHref ? (
+                  <a
+                    href={trainerInstagramHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[var(--site-border)] px-4 py-2.5 text-sm font-semibold text-[var(--site-text)] hover:border-[var(--site-primary)]"
+                  >
+                    <Instagram className="h-4 w-4" />
+                    <span>Instagram</span>
+                  </a>
+                ) : null;
+              })()}
             </div>
           </div>
         </div>

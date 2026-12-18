@@ -37,6 +37,30 @@ function normalizePhoneDigits(phone: string): string {
   return digits.length >= 10 ? digits.slice(-10) : digits;
 }
 
+function parseValidDate(raw: string, label: string): Date {
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) {
+    throw new AppError(400, 'INVALID_DATE', `Invalid ${label}`);
+  }
+  return d;
+}
+
+function enforceStaffDiscountLimit(gymId: string, userId: string, subtotal: number, discount: number) {
+  if (discount <= 0) return;
+  const staff = findStaffByUserId(gymId, userId);
+  const maxPct = staff?.permissions.restrictions.maxDiscountPct;
+  if (typeof maxPct === 'number' && maxPct >= 0 && maxPct < 100) {
+    const maxAllowed = Number(((subtotal * maxPct) / 100).toFixed(2));
+    if (discount > maxAllowed + 0.01) {
+      throw new AppError(
+        403,
+        'DISCOUNT_LIMIT_EXCEEDED',
+        `Discount exceeds your allowed limit of ${maxPct}% (max ₹${maxAllowed})`
+      );
+    }
+  }
+}
+
 const emptyToUndef = (v?: string | null) => (v && v.trim() !== '' ? v.trim() : undefined);
 
 const createMemberSchema = z.object({
@@ -153,6 +177,10 @@ router.get(
       },
     });
 
+    const staffAccess = findStaffByUserId(gymId, req.user!.sub);
+    const hidePhone = Boolean(staffAccess?.permissions.restrictions.hidePhone);
+    const maskPhone = (p: string) => (hidePhone ? '******' + p.slice(-4) : p);
+
     const matched = candidates
       .filter((m) => {
         const phoneDigits = m.phone.replace(/\D/g, '');
@@ -174,7 +202,7 @@ router.get(
           photoUrl: m.photoUrl,
           fullName: m.fullName,
           memberCode: m.memberCode,
-          phone: m.phone,
+          phone: maskPhone(m.phone),
           email: m.email,
           gender: m.gender,
           status: m.status,
@@ -184,7 +212,7 @@ router.get(
           dueAmount,
           trainerId: extras.trainerId,
           emergencyContactName: m.emergencyContactName,
-          emergencyContactPhone: m.emergencyContactPhone,
+          emergencyContactPhone: m.emergencyContactPhone ? maskPhone(m.emergencyContactPhone) : m.emergencyContactPhone,
           emergencyContactRelation: extras.emergencyContactRelation,
         };
       });
@@ -562,9 +590,21 @@ router.post(
       throw new AppError(404, 'BRANCH_NOT_FOUND', 'No branch found for this gym');
     }
 
-    const memberCount = await prisma.member.count({ where: { gymId } });
+    const allGymCodes = await prisma.member.findMany({
+      where: { gymId },
+      select: { memberCode: true },
+    });
+    let maxCodeNum = 0;
+    for (const row of allGymCodes) {
+      const match = row.memberCode.match(/(\d+)$/);
+      if (match) {
+        const n = Number(match[1]);
+        if (Number.isFinite(n) && n > maxCodeNum) maxCodeNum = n;
+      }
+    }
     const memberCode =
-      emptyToUndef(body.memberCode) || `GYM-${String(memberCount + 1).padStart(4, '0')}`;
+      emptyToUndef(body.memberCode) ||
+      `GYM-${String(Math.max(maxCodeNum, allGymCodes.length) + 1).padStart(4, '0')}`;
     const qrToken = `GYMOS-QR-${crypto.randomUUID()}`;
     const gymInfo = await prisma.gym.findUnique({ where: { id: gymId }, select: { name: true, gymCode: true } });
     const rawPhoto = emptyToUndef(body.photoUrl);
@@ -589,13 +629,13 @@ router.post(
           email: emptyToUndef(body.email) ?? null,
           phone: body.phone,
           gender: body.gender === '' ? null : body.gender ?? null,
-          dateOfBirth: dobClean ? new Date(dobClean) : null,
+          dateOfBirth: dobClean ? parseValidDate(dobClean, 'date of birth') : null,
           address: emptyToUndef(body.address) ?? null,
           photoUrl: resolvedPhoto,
           emergencyContactName: emptyToUndef(body.emergencyContactName) ?? null,
           emergencyContactPhone: emptyToUndef(body.emergencyContactPhone) ?? null,
           notes: emptyToUndef(body.notes) ?? null,
-          joinedAt: body.joinedAt ? new Date(body.joinedAt) : new Date(),
+          joinedAt: body.joinedAt ? parseValidDate(body.joinedAt, 'joined date') : new Date(),
           status: 'ACTIVE',
         },
       });
@@ -620,11 +660,12 @@ router.post(
 
         const startStr = emptyToUndef(body.startDate);
         const endStr = emptyToUndef(body.endDate);
-        const startDate = startStr ? new Date(startStr) : new Date();
-        const endDate = endStr ? new Date(endStr) : addDays(startDate, plan.durationDays);
+        const startDate = startStr ? parseValidDate(startStr, 'membership start date') : new Date();
+        const endDate = endStr ? parseValidDate(endStr, 'membership end date') : addDays(startDate, plan.durationDays);
 
         const subtotal = Number(plan.price);
         const discount = Math.min(subtotal, body.discount ?? 0);
+        enforceStaffDiscountLimit(gymId, req.user!.sub, subtotal, discount);
         const taxable = Math.max(0, subtotal - discount);
         const gstRate = Number(plan.gstRate);
         const gstAmount = Number(((taxable * gstRate) / 100).toFixed(2));
@@ -672,7 +713,7 @@ router.post(
             paidAmount: paidNow,
             dueAmount,
             status: invStatus,
-            dueDate: emptyToUndef(body.dueDate) ? new Date(emptyToUndef(body.dueDate)!) : addDays(new Date(), 7),
+            dueDate: emptyToUndef(body.dueDate) ? parseValidDate(emptyToUndef(body.dueDate)!, 'due date') : addDays(new Date(), 7),
             notes: emptyToUndef(body.notes) ?? null,
           },
         });
@@ -690,7 +731,7 @@ router.post(
               status: 'COMPLETED',
               isAdvance: dueAmount > 0,
               recordedByUserId: req.user!.sub,
-              paidAt: payDateClean ? new Date(payDateClean) : new Date(),
+              paidAt: payDateClean ? parseValidDate(payDateClean, 'payment date') : new Date(),
               notes: emptyToUndef(body.notes) ?? null,
             },
           });
@@ -880,7 +921,7 @@ async function handleMemberUpdate(req: any, res: any) {
         email: body.email === '' ? null : body.email,
         phone: body.phone,
         gender: body.gender,
-        dateOfBirth: body.dateOfBirth ? new Date(body.dateOfBirth) : undefined,
+        dateOfBirth: body.dateOfBirth ? parseValidDate(body.dateOfBirth, 'date of birth') : undefined,
         address: body.address,
         photoUrl: nextPhotoUrl,
         emergencyContactName: body.emergencyContactName,
@@ -902,7 +943,9 @@ async function handleMemberUpdate(req: any, res: any) {
       const todayStart = getIstDayBounds(new Date()).start;
       if (updatedMembership) {
         const nextStart = body.startDate ? parseIstDateNoon(body.startDate) : updatedMembership.startDate;
+        if (Number.isNaN(nextStart.getTime())) throw new AppError(400, 'INVALID_DATE', 'Invalid membership start date');
         const nextEnd = body.endDate ? parseIstDateNoon(body.endDate) : updatedMembership.endDate;
+        if (Number.isNaN(nextEnd.getTime())) throw new AppError(400, 'INVALID_DATE', 'Invalid membership end date');
         const isExpired = nextEnd.getTime() < todayStart.getTime();
         const nextMsStatus = isExpired ? 'EXPIRED' : 'ACTIVE';
 
@@ -928,7 +971,9 @@ async function handleMemberUpdate(req: any, res: any) {
         });
         if (plan) {
           const nextStart = body.startDate ? parseIstDateNoon(body.startDate) : new Date();
+          if (Number.isNaN(nextStart.getTime())) throw new AppError(400, 'INVALID_DATE', 'Invalid membership start date');
           const nextEnd = body.endDate ? parseIstDateNoon(body.endDate) : addDays(nextStart, plan.durationDays);
+          if (Number.isNaN(nextEnd.getTime())) throw new AppError(400, 'INVALID_DATE', 'Invalid membership end date');
           const isExpired = nextEnd.getTime() < todayStart.getTime();
           updatedMembership = await tx.memberMembership.create({
             data: {
@@ -1248,13 +1293,14 @@ async function handleRenewOrAssign(req: any, res: any) {
 
   const latestActive = member.memberships[0];
   const computed = computeRenewalDates(latestActive?.endDate ?? null, plan.durationDays);
-  const startDate = body.startDate ? new Date(body.startDate) : computed.startDate;
-  const endDate = body.endDate ? new Date(body.endDate) : addDays(startDate, plan.durationDays);
+  const startDate = body.startDate ? parseValidDate(body.startDate, 'membership start date') : computed.startDate;
+  const endDate = body.endDate ? parseValidDate(body.endDate, 'membership end date') : addDays(startDate, plan.durationDays);
 
   const result = await prisma.$transaction(async (tx) => {
     let payment = null;
     const subtotal = Number(plan.price);
     const discount = Math.min(subtotal, body.discount);
+    enforceStaffDiscountLimit(member.gymId, req.user!.sub, subtotal, discount);
     const taxable = Math.max(0, subtotal - discount);
     const gstRate = Number(plan.gstRate);
     const gstAmount = Number(((taxable * gstRate) / 100).toFixed(2));
@@ -1306,7 +1352,7 @@ async function handleRenewOrAssign(req: any, res: any) {
           paidAmount: paidNow,
           dueAmount,
           status: invStatus,
-          dueDate: body.dueDate ? new Date(body.dueDate) : addDays(new Date(), 7),
+          dueDate: body.dueDate ? parseValidDate(body.dueDate, 'due date') : addDays(new Date(), 7),
           notes: body.notes ?? null,
         },
       });
@@ -1323,7 +1369,7 @@ async function handleRenewOrAssign(req: any, res: any) {
             status: 'COMPLETED',
             isAdvance: dueAmount > 0,
             recordedByUserId: req.user!.sub,
-            paidAt: body.paymentDate ? new Date(body.paymentDate) : new Date(),
+            paidAt: body.paymentDate ? parseValidDate(body.paymentDate, 'payment date') : new Date(),
             notes: body.notes ?? null,
           },
         });

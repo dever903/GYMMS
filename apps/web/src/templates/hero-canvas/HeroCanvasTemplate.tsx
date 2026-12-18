@@ -531,8 +531,8 @@ export function HeroCanvasTemplate({
     const rawX = t?.x ?? 0;
     const rawY = t?.y ?? 0;
     const rawScale = t?.scale ?? 1;
-    const x = Math.max(-15, Math.min(isBg ? 15 : 65, rawX));
-    const y = Math.max(isBg ? -15 : -18, Math.min(isBg ? 15 : 34, rawY));
+    const x = Math.max(isBg ? -15 : -35, Math.min(isBg ? 15 : 35, rawX));
+    const y = Math.max(isBg ? -15 : -35, Math.min(isBg ? 15 : 35, rawY));
     const scale = Math.max(0.5, Math.min(isBg ? 1.5 : 2.0, rawScale));
     const rotate = t?.rotate ?? 0;
     const widthPct = t?.widthPct;
@@ -900,9 +900,11 @@ export function HeroCanvasTemplate({
                     const onUp = () => {
                       window.removeEventListener('pointermove', onMove);
                       window.removeEventListener('pointerup', onUp);
+                      window.removeEventListener('pointercancel', onUp);
                     };
                     window.addEventListener('pointermove', onMove);
                     window.addEventListener('pointerup', onUp);
+                    window.addEventListener('pointercancel', onUp);
                   };
                   const startStickerResize = (e: React.PointerEvent) => {
                     if (!isPreview || !onUpdateSticker || !heroContainerRef.current) return;
@@ -921,9 +923,11 @@ export function HeroCanvasTemplate({
                     const onUp = () => {
                       window.removeEventListener('pointermove', onMove);
                       window.removeEventListener('pointerup', onUp);
+                      window.removeEventListener('pointercancel', onUp);
                     };
                     window.addEventListener('pointermove', onMove);
                     window.addEventListener('pointerup', onUp);
+                    window.addEventListener('pointercancel', onUp);
                   };
                   return (
                     <div
@@ -1132,7 +1136,19 @@ export function HeroCanvasTemplate({
                   <p className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--site-accent)' }}>Equipment</p>
                   <h2 className="mt-1 r-step-2 font-bold uppercase" style={{ fontFamily: 'var(--site-font-heading)' }}>Gym Machines</h2>
                 </div>
-                <Link href={`${basePath}/machines`} className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase" style={{ color: 'var(--site-primary)' }}>View All →</Link>
+                <Link
+                  href={`${basePath}/machines`}
+                  onClick={(e) => {
+                    if (isPreview && onNavigatePage) {
+                      e.preventDefault();
+                      onNavigatePage('machines');
+                    }
+                  }}
+                  className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase"
+                  style={{ color: 'var(--site-primary)' }}
+                >
+                  View All →
+                </Link>
               </div>
               {machines.length > 0 ? (
                 <SiteMachinesGrid machines={machines.slice(0, 6)} />
@@ -1149,7 +1165,19 @@ export function HeroCanvasTemplate({
                     <p className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--site-accent)' }}>Inside The Gym</p>
                     <h2 className="mt-1 r-step-2 font-bold uppercase" style={{ fontFamily: 'var(--site-font-heading)' }}>Photo Gallery</h2>
                   </div>
-                  <Link href={`${basePath}/gallery`} className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase" style={{ color: 'var(--site-primary)' }}>Full Gallery →</Link>
+                  <Link
+                    href={`${basePath}/gallery`}
+                    onClick={(e) => {
+                      if (isPreview && onNavigatePage) {
+                        e.preventDefault();
+                        onNavigatePage('gallery');
+                      }
+                    }}
+                    className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase"
+                    style={{ color: 'var(--site-primary)' }}
+                  >
+                    Full Gallery →
+                  </Link>
                 </div>
                 <SiteGalleryLightbox items={gallery.slice(0, 6)} />
               </section>
@@ -1194,7 +1222,19 @@ export function HeroCanvasTemplate({
                   <h2 {...dbl('homeTrainersTitle', 'Expert Trainers')} className={`r-step-2 font-black uppercase ${isPreview ? 'cursor-pointer hover:underline' : ''}`} style={{ fontFamily: 'var(--site-font-heading)' }}>
                     {txt('homeTrainersTitle', 'Expert Trainers')}
                   </h2>
-                  <Link href={`${basePath}/about`} className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase" style={{ color: 'var(--site-primary)' }}>Meet Team →</Link>
+                  <Link
+                    href={`${basePath}/about`}
+                    onClick={(e) => {
+                      if (isPreview && onNavigatePage) {
+                        e.preventDefault();
+                        onNavigatePage('about');
+                      }
+                    }}
+                    className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase"
+                    style={{ color: 'var(--site-primary)' }}
+                  >
+                    Meet Team →
+                  </Link>
                 </div>
                 <div className="r-grid-auto" style={{ '--grid-min': '220px', '--grid-gap': 'var(--space-md)' } as React.CSSProperties}>
                   {trainers.slice(0, 4).map((t) => (
@@ -1417,9 +1457,11 @@ export function HeroCanvasTemplate({
                 const onUp = () => {
                   window.removeEventListener('pointermove', onMove);
                   window.removeEventListener('pointerup', onUp);
+                  window.removeEventListener('pointercancel', onUp);
                 };
                 window.addEventListener('pointermove', onMove);
                 window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
               };
               const startPageStickerResize = (e: React.PointerEvent) => {
                 if (!isPreview || !onUpdateSticker || !mainContainerRef.current) return;
@@ -1438,9 +1480,11 @@ export function HeroCanvasTemplate({
                 const onUp = () => {
                   window.removeEventListener('pointermove', onMove);
                   window.removeEventListener('pointerup', onUp);
+                  window.removeEventListener('pointercancel', onUp);
                 };
                 window.addEventListener('pointermove', onMove);
                 window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
               };
               return (
                 <div

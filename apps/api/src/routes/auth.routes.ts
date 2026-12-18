@@ -550,6 +550,9 @@ router.get(
     if (!user) {
       throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
     }
+    if (!user.isActive) {
+      throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account has been deactivated');
+    }
 
     const staffAccess = user.gymId ? findStaffByUserId(user.gymId, user.id) : undefined;
     const maint = user.gymId && user.role !== 'SUPER_ADMIN' ? evaluateMaintenanceMode(user.gymId) : null;
@@ -618,10 +621,13 @@ router.post(
     }
 
     if (!verifyOtpHash(otp, otpRecord.otpHash)) {
-      await prisma.emailOtp.update({
-        where: { id: otpRecord.id },
+      const updated = await prisma.emailOtp.updateMany({
+        where: { id: otpRecord.id, consumedAt: null, attempts: { lt: 5 } },
         data: { attempts: { increment: 1 } },
       });
+      if (updated.count === 0) {
+        throw new AppError(429, 'OTP_MAX_ATTEMPTS', 'Too many failed OTP attempts. Please request a new one.');
+      }
       throw new AppError(400, 'INVALID_OTP', 'Incorrect verification code');
     }
 
@@ -779,10 +785,13 @@ router.post(
     }
 
     if (!verifyOtpHash(otp, otpRecord.otpHash)) {
-      await prisma.emailOtp.update({
-        where: { id: otpRecord.id },
+      const updated = await prisma.emailOtp.updateMany({
+        where: { id: otpRecord.id, consumedAt: null, attempts: { lt: 5 } },
         data: { attempts: { increment: 1 } },
       });
+      if (updated.count === 0) {
+        throw new AppError(429, 'OTP_MAX_ATTEMPTS', 'Too many failed OTP attempts. Please request a new one.');
+      }
       throw new AppError(400, 'INVALID_OTP', 'Incorrect verification code');
     }
 

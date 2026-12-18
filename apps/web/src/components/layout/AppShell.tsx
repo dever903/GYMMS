@@ -30,10 +30,12 @@ import {
   CheckCircle2,
   Globe,
   MoreHorizontal,
+  Fingerprint,
+  Menu,
   LucideIcon,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { useAuth, UserRole, getFirstAllowedRoute } from '@/lib/auth-context';
+import { useAuth, UserRole, getFirstAllowedRoute, hasModulePermission } from '@/lib/auth-context';
 import { useMotionPrefs, useScrollProgress } from '@/lib/motion-prefs';
 import { useNavHistory } from '@/lib/nav-history';
 import { useQuery } from '@tanstack/react-query';
@@ -122,6 +124,13 @@ const NAV_ITEMS: NavItem[] = [
     icon: UserCheck,
     roles: ['GYM_OWNER', 'BRANCH_MANAGER', 'TRAINER'],
     permissionModule: 'trainers',
+  },
+  {
+    label: 'Biometric',
+    href: '/biometric',
+    icon: Fingerprint,
+    roles: ['GYM_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST'],
+    permissionModule: 'biometric',
   },
   {
     label: 'Staff & Access',
@@ -302,9 +311,12 @@ export function AppShell({
     return item.roles.includes(user.role);
   });
 
-  const currentNavItem = NAV_ITEMS.find(
-    (item) => pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`))
-  );
+  const isDrilldown = pathname.startsWith('/dashboard/drilldown');
+  const currentNavItem = isDrilldown
+    ? NAV_ITEMS.find((item) => item.href === '/dashboard')
+    : NAV_ITEMS.find(
+        (item) => pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`))
+      );
   const roleBlocked = Boolean(
     user?.role && currentNavItem?.roles && !currentNavItem.roles.includes(user.role)
   );
@@ -312,7 +324,14 @@ export function AppShell({
     Boolean(isStaffWithMatrix && currentNavItem?.permissionModule) &&
     !canViewModule(currentNavItem?.permissionModule);
   const featureBlocked = !isFeatureFlagAllowed(currentNavItem);
-  const routeBlocked = roleBlocked || moduleBlocked || featureBlocked;
+  const drilldownBlocked =
+    isDrilldown &&
+    user?.role !== 'SUPER_ADMIN' &&
+    !(
+      hasModulePermission(user, 'dashboardMoney', 'view') ||
+      hasModulePermission(user, 'dashboardMembers', 'view')
+    );
+  const routeBlocked = roleBlocked || moduleBlocked || featureBlocked || drilldownBlocked;
   const canAccessSettings = visibleNav.some((item) => item.href === '/settings');
   const hidePhone = Boolean(user?.permissions?.restrictions?.hidePhone);
 
@@ -589,6 +608,14 @@ export function AppShell({
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open navigation menu"
+              className="hidden md:inline-flex lg:hidden items-center justify-center rounded-lg border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-2 text-[#CDB4DB] hover:border-[#ffc8dd] transition-colors shrink-0"
+            >
+              <Menu className="h-4 w-4" strokeWidth={1.5} />
+            </button>
             <button
               type="button"
               onClick={goBack}

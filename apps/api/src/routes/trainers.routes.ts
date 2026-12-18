@@ -10,7 +10,7 @@ import {
   setMemberExtras,
   updateTrainer,
 } from '../lib/dashboard-store';
-import { createSpendEntry, listSpendCategories } from '../lib/luxury-store';
+import { createSpendEntry, findStaffByUserId, listSpendCategories } from '../lib/luxury-store';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireModulePermission, requireTenant } from '../middleware/auth';
 import { recordAuditLog } from '../utils/audit';
@@ -60,6 +60,9 @@ router.get(
     if (!gymId) throw new AppError(400, 'TENANT_REQUIRED', 'gymId is required');
 
     const rawTrainers = listTrainers(gymId);
+    const staffAccess = findStaffByUserId(gymId, req.user!.sub);
+    const hidePhone = Boolean(staffAccess?.permissions.restrictions.hidePhone);
+    const maskPhone = (phone: string) => (hidePhone ? '******' + phone.slice(-4) : phone);
     const windows = getIstExpiryWindows(7, 15);
     const renewals = listRenewalsForGym(gymId);
 
@@ -81,7 +84,7 @@ router.get(
           id: m.id,
           memberCode: m.memberCode,
           fullName: m.fullName,
-          phone: m.phone,
+          phone: maskPhone(m.phone),
           status: m.status,
           planName: latestMs?.plan?.name ?? 'No Plan',
           endDate: latestMs?.endDate ?? null,
@@ -97,6 +100,7 @@ router.get(
 
       return {
         ...t,
+        phone: maskPhone(t.phone),
         assignedMembers: assignedIds.length,
         assignedMemberList: assignedList,
         expiringSoonCount,
@@ -226,8 +230,9 @@ router.post(
     const salaryCat =
       listSpendCategories(gymId).find((c) => c.name === 'Staff Salary') ??
       listSpendCategories(gymId)[0];
+    let spendEntryId: string | null = null;
     if (salaryCat) {
-      createSpendEntry(gymId, {
+      const entry = createSpendEntry(gymId, {
         categoryId: salaryCat.id,
         amount: body.amount,
         date: result.payout.paidAt,
@@ -236,6 +241,7 @@ router.post(
         notes: `Trainer payout: ${result.trainer.fullName}${body.note ? ` (${body.note})` : ''}`,
         referenceId: result.payout.id,
       });
+      spendEntryId = entry.id;
     }
 
     await recordAuditLog({
@@ -244,7 +250,7 @@ router.post(
       action: 'TRAINER_PAYOUT_RECORDED',
       entityType: 'Trainer',
       entityId: result.trainer.id,
-      metadata: { payoutId: result.payout.id, expenseId: result.expense.id, amount: body.amount },
+      metadata: { payoutId: result.payout.id, spendEntryId, amount: body.amount },
       ipAddress: req.ip,
     });
 

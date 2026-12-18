@@ -9,6 +9,7 @@ import { formatCurrency, formatDate } from '@/lib/format';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState, Skeleton } from '@/components/ui/Status';
 import { useToast } from '@/components/ui/Toast';
+import { useAuth } from '@/lib/auth-context';
 
 interface PlanOption {
   id: string;
@@ -37,6 +38,8 @@ export function EnquiriesWidget({
   onRefresh,
 }: EnquiriesWidgetProps) {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const hidePhone = Boolean(user?.permissions?.restrictions?.hidePhone);
   const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const [convertTarget, setConvertTarget] = useState<EnquiryItem | null>(null);
@@ -215,7 +218,7 @@ export function EnquiriesWidget({
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-[#8996AD] tabular-nums">
-                    {enq.phone}
+                    {hidePhone ? `••••••${String(enq.phone || '').slice(-4)}` : enq.phone}
                     {enq.email ? ` · ${enq.email}` : ''}
                     {' · '}
                     {enq.source.replace('_', ' ')}
@@ -255,22 +258,26 @@ export function EnquiriesWidget({
                     </button>
                   )}
 
-                  <a
-                    href={`tel:${enq.phone}`}
-                    title="Call"
-                    className="rounded-lg border border-[#CDB4DB]/[0.08] dark:border-slate-700 p-1.5 text-[#8996AD] dark:text-slate-300 hover:bg-[#151F35]"
-                  >
-                    <Phone className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  </a>
-                  <a
-                    href={`https://wa.me/${enq.phone.replace(/\D/g, '')}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="WhatsApp"
-                    className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-1.5 text-emerald-700 dark:text-emerald-300"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  </a>
+                  {!hidePhone && (
+                    <>
+                      <a
+                        href={`tel:${enq.phone}`}
+                        title="Call"
+                        className="rounded-lg border border-[#CDB4DB]/[0.08] dark:border-slate-700 p-1.5 text-[#8996AD] dark:text-slate-300 hover:bg-[#151F35]"
+                      >
+                        <Phone className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </a>
+                      <a
+                        href={`https://wa.me/${enq.phone.replace(/\D/g, '')}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="WhatsApp"
+                        className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-1.5 text-emerald-700 dark:text-emerald-300"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </a>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -384,7 +391,8 @@ export function EnquiriesWidget({
           <div className="rounded-lg border border-[#CDB4DB]/[0.08] bg-[#151F35] p-3 text-sm text-[#CDB4DB]">
             <p className="font-medium">{convertTarget?.fullName}</p>
             <p className="text-xs text-[#8996AD]">
-              {convertTarget?.phone} {convertTarget?.email ? `· ${convertTarget.email}` : ''}
+              {hidePhone ? `••••••${String(convertTarget?.phone || '').slice(-4)}` : convertTarget?.phone}{' '}
+              {convertTarget?.email ? `· ${convertTarget.email}` : ''}
             </p>
           </div>
           <div>

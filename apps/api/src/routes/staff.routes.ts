@@ -314,6 +314,9 @@ async function handleStaffUpdate(req: any, res: any) {
   }
 
   if (!isOwnerOrSuperAdmin) {
+    if (current.role === 'BRANCH_MANAGER') {
+      throw new AppError(403, 'FORBIDDEN', 'Only Gym Owner or Super Admin can modify a BRANCH_MANAGER account');
+    }
     if (body.role === 'BRANCH_MANAGER') {
       throw new AppError(403, 'FORBIDDEN', 'Only Gym Owner or Super Admin can assign BRANCH_MANAGER role');
     }

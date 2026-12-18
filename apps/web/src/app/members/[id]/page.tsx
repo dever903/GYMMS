@@ -440,7 +440,9 @@ export default function MemberProfilePage() {
                 <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 text-sm">
                   <div>
                     <dt className="text-xs text-[#8996AD]">Phone</dt>
-                    <dd className="mt-0.5 tabular-nums">{member.phone}</dd>
+                    <dd className="mt-0.5 tabular-nums">
+                      {hidePhone ? `••••••${String(member.phone || '').slice(-4)}` : member.phone}
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-[#8996AD]">Email</dt>
@@ -459,7 +461,9 @@ export default function MemberProfilePage() {
                     <dd className="mt-0.5">
                       {member.emergencyContactName || '—'}
                       {member.emergencyContactRelation ? ` (${member.emergencyContactRelation})` : ''}
-                      {member.emergencyContactPhone ? ` · ${member.emergencyContactPhone}` : ''}
+                      {member.emergencyContactPhone
+                        ? ` · ${hidePhone ? `••••••${String(member.emergencyContactPhone).slice(-4)}` : member.emergencyContactPhone}`
+                        : ''}
                     </dd>
                   </div>
                 </dl>
@@ -482,42 +486,44 @@ export default function MemberProfilePage() {
                         {formatCurrency(activeMembership.priceAtPurchase)}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setExtendOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#151F35] px-3 py-1.5 text-xs font-medium"
-                      >
-                        <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        <span>Extend</span>
-                      </button>
-                      {(activeMembership.status === 'ACTIVE' ||
-                        activeMembership.status === 'FROZEN') && (
+                    {canEditMember && (
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={submitting}
-                          onClick={() =>
-                            handleFreezeToggle(
-                              activeMembership.id,
-                              activeMembership.status === 'FROZEN'
-                            )
-                          }
+                          onClick={() => setExtendOpen(true)}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#151F35] px-3 py-1.5 text-xs font-medium"
                         >
-                          {activeMembership.status === 'FROZEN' ? (
-                            <>
-                              <PlayCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
-                              <span>Unfreeze</span>
-                            </>
-                          ) : (
-                            <>
-                              <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
-                              <span>Freeze</span>
-                            </>
-                          )}
+                          <CalendarPlus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          <span>Extend</span>
                         </button>
-                      )}
-                    </div>
+                        {(activeMembership.status === 'ACTIVE' ||
+                          activeMembership.status === 'FROZEN') && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() =>
+                              handleFreezeToggle(
+                                activeMembership.id,
+                                activeMembership.status === 'FROZEN'
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#151F35] px-3 py-1.5 text-xs font-medium"
+                          >
+                            {activeMembership.status === 'FROZEN' ? (
+                              <>
+                                <PlayCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
+                                <span>Unfreeze</span>
+                              </>
+                            ) : (
+                              <>
+                                <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
+                                <span>Freeze</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <p className="text-sm text-[#8996AD]">No active membership.</p>

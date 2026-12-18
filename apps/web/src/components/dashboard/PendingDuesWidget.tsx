@@ -9,6 +9,7 @@ import { apiFetch, ApiError } from '@/lib/api';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState, Skeleton } from '@/components/ui/Status';
 import { useToast } from '@/components/ui/Toast';
+import { useAuth } from '@/lib/auth-context';
 
 interface PendingDuesWidgetProps {
   dues: PendingDueItem[];
@@ -24,6 +25,8 @@ export function PendingDuesWidget({
   onPaymentRecorded,
 }: PendingDuesWidgetProps) {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const hidePhone = Boolean(user?.permissions?.restrictions?.hidePhone);
   const [collectTarget, setCollectTarget] = useState<PendingDueItem | null>(null);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('UPI');
@@ -152,7 +155,9 @@ export function PendingDuesWidget({
                       >
                         {d.fullName}
                       </Link>
-                      <p className="text-xs text-[#8996AD] tabular-nums">{d.phone}</p>
+                      <p className="text-xs text-[#8996AD] tabular-nums">
+                        {hidePhone ? `••••••${String(d.phone || '').slice(-4)}` : d.phone}
+                      </p>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-[#8996AD] dark:text-slate-400">
                       {d.invoiceNumber}
@@ -176,16 +181,18 @@ export function PendingDuesWidget({
                           <IndianRupee className="h-3 w-3" strokeWidth={1.5} />
                           <span>Collect</span>
                         </button>
-                        <a
-                          href={`https://wa.me/${d.phone.replace(/\D/g, '')}?text=${waText}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="Send due reminder"
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
-                        >
-                          <MessageCircle className="h-3 w-3" strokeWidth={1.5} />
-                          <span>Remind</span>
-                        </a>
+                        {!hidePhone && (
+                          <a
+                            href={`https://wa.me/${d.phone.replace(/\D/g, '')}?text=${waText}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Send due reminder"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                          >
+                            <MessageCircle className="h-3 w-3" strokeWidth={1.5} />
+                            <span>Remind</span>
+                          </a>
+                        )}
                       </div>
                     </td>
                   </tr>

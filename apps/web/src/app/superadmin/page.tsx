@@ -27,6 +27,9 @@ import {
   Save,
   Lock,
   Unlock,
+  Fingerprint,
+  Menu,
+  X,
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { DateRangeFilter, DateRangeValue, getInitialDateRange } from '@/components/ui/DateRangeFilter';
@@ -50,6 +53,7 @@ type TabKey =
   | 'locks'
   | 'backups'
   | 'mail'
+  | 'biometric'
   | 'audit'
   | 'settings';
 
@@ -59,6 +63,7 @@ const NAV: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ class
   { key: 'owners', label: 'Gym Owners', icon: Users },
   { key: 'search', label: 'Universal Search', icon: Search },
   { key: 'features', label: 'Feature Control', icon: Sliders },
+  { key: 'biometric', label: 'Biometric', icon: Fingerprint },
   { key: 'storage', label: 'Storage', icon: HardDrive },
   { key: 'problems', label: 'Problems', icon: AlertTriangle },
   { key: 'passwords', label: 'Passwords', icon: KeyRound },
@@ -84,6 +89,21 @@ async function saFetch<T = any>(path: string, opts: RequestInit = {}): Promise<T
   return (json?.data ?? json) as T;
 }
 
+async function bioSaFetch<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
+  const token = typeof window !== 'undefined' ? sessionStorage.getItem(SA_TOKEN_KEY) : null;
+  const headers: Record<string, string> = {
+    ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(opts.headers as Record<string, string> | undefined),
+  };
+  const res = await fetch(`/api/biometric/superadmin${path}`, { ...opts, headers });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.error?.message || json?.message || `Request failed (${res.status})`);
+  }
+  return (json?.data ?? json) as T;
+}
+
 export default function SuperAdminPage() {
   const { toast } = useToast();
   const { reduceAnimations, toggleReduceAnimations } = useMotionPrefs();
@@ -96,7 +116,21 @@ export default function SuperAdminPage() {
     totpEnabled: boolean;
   } | null>(null);
   const [tab, setTab] = useState<TabKey>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [dateRange, setDateRange] = useState<DateRangeValue>(getInitialDateRange);
+
+  // Biometric SuperAdmin state
+  const [bioDevices, setBioDevices] = useState<any[]>([]);
+  const [bioCommands, setBioCommands] = useState<any[]>([]);
+  const [bioGymId, setBioGymId] = useState('');
+  const [bioDevName, setBioDevName] = useState('');
+  const [bioDevSn, setBioDevSn] = useState('');
+  const [bioDevBrand, setBioDevBrand] = useState<'ESSL' | 'ZKTECO' | 'OTHER'>('ESSL');
+  const [bioDevConn, setBioDevConn] = useState<'ADMS' | 'LAN_BRIDGE' | 'USB'>('ADMS');
+  const [bioMembers, setBioMembers] = useState<any[]>([]);
+  const [bioMemberId, setBioMemberId] = useState('');
+  const [bioExpiryDate, setBioExpiryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [bioBusy, setBioBusy] = useState(false);
 
   // Auth / 2FA / Password Change
   const [loginEmail, setLoginEmail] = useState('');
@@ -274,6 +308,17 @@ export default function SuperAdminPage() {
           setGymFeatures(f.features);
           setAllModules(f.allModules || []);
         }
+      } else if (tab === 'biometric') {
+        const [bRes, gRes] = await Promise.all([
+          bioSaFetch<{ devices?: any[]; commands?: any[] }>('/overview'),
+          saFetch<{ gyms: any[] }>('/gyms'),
+        ]);
+        setBioDevices(bRes.devices || []);
+        setBioCommands(bRes.commands || []);
+        setGyms(gRes.gyms || []);
+        if (!bioGymId && gRes.gyms?.[0]?.id) {
+          setBioGymId(gRes.gyms[0].id);
+        }
       } else if (tab === 'storage') {
         const sp = new URLSearchParams();
         if (storageFrom) sp.set('from', storageFrom);
@@ -333,7 +378,17 @@ export default function SuperAdminPage() {
     } catch (err) {
       toast({ title: err instanceof Error ? err.message : 'Load failed', variant: 'error' });
     }
-  }, [token, adminUser?.mustChangePassword, tab, dateRange, selectedGymId, storageFrom, storageTo, storageGymId, problemFilter, gyms.length, toast]);
+  }, [token, adminUser?.mustChangePassword, tab, dateRange, selectedGymId, bioGymId, storageFrom, storageTo, storageGymId, problemFilter, gyms.length, toast]);
+
+  useEffect(() => {
+    if (!token || adminUser?.mustChangePassword || tab !== 'biometric' || !bioGymId) return;
+    bioSaFetch<{ members?: any[] }>(`/members/${bioGymId}`)
+      .then((r) => {
+        setBioMembers(r.members || []);
+        setBioMemberId('');
+      })
+      .catch(() => setBioMembers([]));
+  }, [token, adminUser?.mustChangePassword, tab, bioGymId]);
 
   useEffect(() => {
     loadTabData();
@@ -520,7 +575,7 @@ export default function SuperAdminPage() {
         className="scroll-progress-bar"
         style={{ transform: `scaleX(${progress})` }}
       />
-      <aside className="w-60 shrink-0 border-r border-[#CDB4DB]/[0.08] bg-[#151F35] flex flex-col">
+      <aside className="hidden lg:flex w-60 shrink-0 border-r border-[#CDB4DB]/[0.08] bg-[#151F35] flex-col">
         <div className="nav-drop flex h-16 items-center gap-2.5 border-b border-[#CDB4DB]/[0.08] px-4">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#ffc8dd] text-[#0A1020]">
             <ShieldCheck className="h-4 w-4" />
@@ -530,7 +585,7 @@ export default function SuperAdminPage() {
             <p className="text-[11px] text-[#8996AD] truncate max-w-[140px]">{adminUser.email}</p>
           </div>
         </div>
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {NAV.map((item) => {
             const Icon = item.icon;
             const active = tab === item.key;
@@ -576,13 +631,101 @@ export default function SuperAdminPage() {
         </div>
       </aside>
 
-      <main className="flex-1 p-6 space-y-6 overflow-x-hidden">
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-[#0A1020]/75 backdrop-blur-sm"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-50 flex w-64 max-w-[82vw] flex-col border-r border-[#CDB4DB]/[0.08] bg-[#151F35]">
+            <div className="flex h-16 items-center justify-between border-b border-[#CDB4DB]/[0.08] px-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ffc8dd] text-[#0A1020]">
+                  <ShieldCheck className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#CDB4DB]">Super Admin</p>
+                  <p className="text-[11px] text-[#8996AD] truncate">{adminUser.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Close navigation"
+                className="rounded-lg p-1.5 text-[#8996AD] hover:text-[#CDB4DB]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+              {NAV.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setTab(item.key);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`key-press flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                      active ? 'bg-[#ffc8dd] text-[#0A1020]' : 'text-[#8996AD] hover:bg-[#1B2942] hover:text-[#CDB4DB]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="border-t border-[#CDB4DB]/[0.08] p-3 space-y-1">
+              <button
+                type="button"
+                onClick={toggleReduceAnimations}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[#8996AD]"
+              >
+                <span>Reduce animations</span>
+                <span className={`font-semibold ${reduceAnimations ? 'text-[#D1F568]' : 'text-[#8996AD]'}`}>
+                  {reduceAnimations ? 'ON' : 'OFF'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  sessionStorage.removeItem(SA_TOKEN_KEY);
+                  localStorage.removeItem(SA_TOKEN_KEY);
+                  setToken(null);
+                  setAdminUser(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Sign out</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      <main className="flex-1 p-4 sm:p-6 space-y-6 overflow-x-hidden min-w-0">
         <div
           className={`sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-[#CDB4DB]/[0.08] bg-[#0A1020]/90 backdrop-blur-md pb-4 transition-shadow ${
             scrolled ? 'header-scrolled' : ''
           }`}
         >
-          <h1 className="text-lg font-semibold text-[#CDB4DB] capitalize">{tab.replace('-', ' ')}</h1>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden rounded-lg border border-[#CDB4DB]/[0.1] bg-[#151F35] p-2 text-[#CDB4DB]"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <h1 className="text-lg font-semibold text-[#CDB4DB] capitalize">{tab.replace('-', ' ')}</h1>
+          </div>
           {tab === 'overview' && <DateRangeFilter value={dateRange} onChange={setDateRange} showCompare={false} />}
         </div>
 
@@ -1122,6 +1265,238 @@ export default function SuperAdminPage() {
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'biometric' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!bioGymId) return;
+                  setBioBusy(true);
+                  try {
+                    await bioSaFetch('/devices', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        gymId: bioGymId,
+                        name: bioDevName.trim(),
+                        serialNumber: bioDevSn.trim().toUpperCase(),
+                        brand: bioDevBrand,
+                        connectionType: bioDevConn,
+                      }),
+                    });
+                    toast({ title: 'Biometric machine registered', variant: 'success' });
+                    setBioDevName('');
+                    setBioDevSn('');
+                    loadTabData();
+                  } catch (err) {
+                    toast({ title: err instanceof Error ? err.message : 'Failed to register machine', variant: 'error' });
+                  } finally {
+                    setBioBusy(false);
+                  }
+                }}
+                className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-3"
+              >
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">Add machine to any gym</h2>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <select
+                    required
+                    value={bioGymId}
+                    onChange={(e) => setBioGymId(e.target.value)}
+                    className="sm:col-span-2 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-xs text-[#CDB4DB]"
+                  >
+                    <option value="">Select gym...</option>
+                    {gyms.map((g) => (
+                      <option key={g.id} value={g.id}>{g.name}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    value={bioDevName}
+                    onChange={(e) => setBioDevName(e.target.value)}
+                    placeholder="Machine name (e.g. Main Gate)"
+                    className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-xs text-[#CDB4DB]"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={bioDevSn}
+                    onChange={(e) => setBioDevSn(e.target.value.toUpperCase())}
+                    placeholder="Serial Number (SN)"
+                    className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 font-mono text-xs text-[#CDB4DB]"
+                  />
+                  <select
+                    value={bioDevBrand}
+                    onChange={(e) => setBioDevBrand(e.target.value as 'ESSL' | 'ZKTECO' | 'OTHER')}
+                    className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-xs text-[#CDB4DB]"
+                  >
+                    <option value="ESSL">eSSL</option>
+                    <option value="ZKTECO">ZKTeco</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                  <select
+                    value={bioDevConn}
+                    onChange={(e) => setBioDevConn(e.target.value as 'ADMS' | 'LAN_BRIDGE' | 'USB')}
+                    className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-xs text-[#CDB4DB]"
+                  >
+                    <option value="ADMS">ADMS Cloud</option>
+                    <option value="LAN_BRIDGE">LAN Bridge</option>
+                    <option value="USB">USB</option>
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  disabled={bioBusy || !bioGymId}
+                  className="rounded-xl bg-[#ffc8dd] px-4 py-2 text-xs font-semibold text-[#0A1020] disabled:opacity-40"
+                >
+                  {bioBusy ? 'Registering...' : 'Register Machine'}
+                </button>
+              </form>
+
+              <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] p-5 space-y-3">
+                <h2 className="text-sm font-semibold text-[#CDB4DB]">Push command to member</h2>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <select
+                    value={bioGymId}
+                    onChange={(e) => setBioGymId(e.target.value)}
+                    className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-xs text-[#CDB4DB]"
+                  >
+                    <option value="">Select gym...</option>
+                    {gyms.map((g) => (
+                      <option key={g.id} value={g.id}>{g.name}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={bioMemberId}
+                    onChange={(e) => setBioMemberId(e.target.value)}
+                    className="rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-xs text-[#CDB4DB]"
+                  >
+                    <option value="">Select member ({bioMembers.length})...</option>
+                    {bioMembers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.fullName} ({m.memberCode}) · {m.status}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    value={bioExpiryDate}
+                    onChange={(e) => setBioExpiryDate(e.target.value)}
+                    className="sm:col-span-2 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-xs text-[#CDB4DB]"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {(['ENABLE', 'SET_EXPIRY', 'BLOCK', 'DELETE'] as const).map((act) => (
+                    <button
+                      key={act}
+                      type="button"
+                      disabled={bioBusy || !bioGymId || !bioMemberId}
+                      onClick={async () => {
+                        setBioBusy(true);
+                        try {
+                          await bioSaFetch('/sync-member', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              gymId: bioGymId,
+                              memberId: bioMemberId,
+                              action: act,
+                              endDate: act === 'SET_EXPIRY' ? bioExpiryDate : undefined,
+                            }),
+                          });
+                          toast({ title: `Queued ${act} command`, variant: 'success' });
+                          loadTabData();
+                        } catch (err) {
+                          toast({ title: err instanceof Error ? err.message : 'Command failed', variant: 'error' });
+                        } finally {
+                          setBioBusy(false);
+                        }
+                      }}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium disabled:opacity-40 ${
+                        act === 'BLOCK' || act === 'DELETE'
+                          ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                          : act === 'ENABLE'
+                            ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                            : 'border-[#CDB4DB]/[0.12] bg-[#151F35] text-[#CDB4DB]'
+                      }`}
+                    >
+                      {act === 'ENABLE' ? 'Enable / Unblock' : act === 'SET_EXPIRY' ? 'Set Expiry' : act === 'BLOCK' ? 'Block' : 'Delete'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942]">
+              <div className="border-b border-[#CDB4DB]/[0.08] px-4 py-3 text-sm font-semibold text-[#CDB4DB]">
+                Registered machines ({bioDevices.length})
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#CDB4DB]/[0.08] bg-[#151F35] text-[#8996AD]">
+                  <tr>
+                    <th className="px-4 py-2.5">Machine</th>
+                    <th className="px-4 py-2.5">Gym</th>
+                    <th className="px-4 py-2.5">SN</th>
+                    <th className="px-4 py-2.5">Brand / Type</th>
+                    <th className="px-4 py-2.5">Last Seen</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#CDB4DB]/[0.06]">
+                  {bioDevices.length === 0 ? (
+                    <tr><td colSpan={6} className="px-4 py-6 text-center text-[#8996AD]">No biometric devices registered yet.</td></tr>
+                  ) : bioDevices.map((d) => (
+                    <tr key={d.id}>
+                      <td className="px-4 py-2.5 font-medium text-[#CDB4DB]">{d.name}</td>
+                      <td className="px-4 py-2.5 text-[#8996AD]">{d.gymName || d.gymId}</td>
+                      <td className="px-4 py-2.5 font-mono text-[#D1F568]">{d.serialNumber}</td>
+                      <td className="px-4 py-2.5 text-[#8996AD]">{d.brand} · {d.connectionType}</td>
+                      <td className="px-4 py-2.5 text-[#8996AD] tabular-nums">{d.lastSeenAt ? formatDateTime(d.lastSeenAt) : 'Never'}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await bioSaFetch(`/devices/${d.id}`, { method: 'DELETE' });
+                              toast({ title: 'Machine deleted', variant: 'success' });
+                              loadTabData();
+                            } catch (err) {
+                              toast({ title: err instanceof Error ? err.message : 'Delete failed', variant: 'error' });
+                            }
+                          }}
+                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-rose-300 hover:bg-rose-500/20"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="rounded-2xl border border-[#CDB4DB]/[0.08] bg-[#1B2942] overflow-hidden">
+              <div className="border-b border-[#CDB4DB]/[0.08] px-4 py-3 text-sm font-semibold text-[#CDB4DB]">
+                Recent command queue ({bioCommands.length})
+              </div>
+              <div className="divide-y divide-[#CDB4DB]/[0.06] max-h-72 overflow-y-auto">
+                {bioCommands.length === 0 ? (
+                  <p className="px-4 py-5 text-xs text-[#8996AD]">No commands queued yet.</p>
+                ) : bioCommands.slice(0, 40).map((c) => (
+                  <div key={c.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-medium text-[#CDB4DB] truncate">{c.action} · PIN {c.pin}</p>
+                      <p className="font-mono text-[11px] text-[#8996AD] truncate">SN {c.deviceSn} · {formatDateTime(c.createdAt)}</p>
+                    </div>
+                    <span className="shrink-0 rounded-md border border-[#CDB4DB]/[0.12] bg-[#151F35] px-2 py-0.5 text-[10px] font-semibold text-[#CDB4DB]">
+                      {c.status}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

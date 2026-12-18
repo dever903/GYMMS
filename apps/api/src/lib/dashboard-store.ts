@@ -723,7 +723,7 @@ export function recordTrainerPayout(
   gymId: string,
   trainerId: string,
   data: { amount: number; paidAt?: Date; mode: string; note?: string | null }
-): { trainer: TrainerRecord; payout: TrainerPayout; expense: ExpenseRecord } | null {
+): { trainer: TrainerRecord; payout: TrainerPayout } | null {
   const trainer = findTrainerById(gymId, trainerId);
   if (!trainer) return null;
 
@@ -737,16 +737,9 @@ export function recordTrainerPayout(
   };
   trainer.payouts.unshift(payout);
   trainer.updatedAt = new Date();
+  persistDashboardState();
 
-  const expense = createExpense(gymId, {
-    category: 'Salary',
-    amount: data.amount,
-    date: paidAt,
-    notes: `Trainer payout: ${trainer.fullName}${data.note ? ` (${data.note})` : ''}`,
-    referenceId: payout.id,
-  });
-
-  return { trainer, payout, expense };
+  return { trainer, payout };
 }
 
 // Expenses

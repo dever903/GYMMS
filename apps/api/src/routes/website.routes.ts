@@ -500,9 +500,15 @@ router.post(
       saveWebsiteDraft(gymId, { customDomain: cleanDomain });
 
       let dnsVerified = false;
+      const platformCnamePatterns = ['vercel-dns', 'mygymflow.in', 'cname.'];
       try {
         const cnameRecords = await dns.resolveCname(cleanDomain);
-        if (cnameRecords.some((r) => r && r.trim().length > 0)) {
+        if (
+          cnameRecords.some((r) => {
+            const norm = (r ?? '').trim().toLowerCase().replace(/\.$/, '');
+            return norm.length > 0 && platformCnamePatterns.some((p) => norm.includes(p));
+          })
+        ) {
           dnsVerified = true;
         }
       } catch {

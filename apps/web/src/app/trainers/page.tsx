@@ -66,6 +66,8 @@ export default function TrainersPage() {
   const { toast } = useToast();
   const { user } = useAuth();
   const canAddTrainer = hasModulePermission(user, 'trainers', 'add');
+  const canEditTrainer = hasModulePermission(user, 'trainers', 'edit');
+  const canDeleteTrainer = hasModulePermission(user, 'trainers', 'delete');
   const [trainers, setTrainers] = useState<TrainerRecord[]>([]);
   const [allMembers, setAllMembers] = useState<SimpleMember[]>([]);
   const [loading, setLoading] = useState(true);
@@ -343,13 +345,15 @@ export default function TrainersPage() {
           title="No trainers added"
           description="Add your gym trainers to assign clients and track salary payouts."
           action={
-            <button
-              type="button"
-              onClick={openCreate}
-              className="rounded-lg bg-[#ffc8dd] px-4 py-2 text-sm font-medium text-[#0A1020]"
-            >
-              Add trainer
-            </button>
+            canAddTrainer ? (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="rounded-lg bg-[#ffc8dd] px-4 py-2 text-sm font-medium text-[#0A1020]"
+              >
+                Add trainer
+              </button>
+            ) : undefined
           }
         />
       ) : (
@@ -411,15 +415,17 @@ export default function TrainersPage() {
                     Manage &amp; payouts
                   </button>
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(t)}
-                      className="rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] p-1.5 text-[#8996AD] dark:text-[#8996AD]"
-                      title="Edit trainer"
-                    >
-                      <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    </button>
-                    {t.status === 'ACTIVE' && (
+                    {canEditTrainer && (
+                      <button
+                        type="button"
+                        onClick={() => openEdit(t)}
+                        className="rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] p-1.5 text-[#8996AD] dark:text-[#8996AD]"
+                        title="Edit trainer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </button>
+                    )}
+                    {canDeleteTrainer && t.status === 'ACTIVE' && (
                       <button
                         type="button"
                         onClick={() => setDeactivateTarget(t)}
@@ -565,23 +571,25 @@ export default function TrainersPage() {
         {detailTrainer && (
           <div className="space-y-6">
             {/* Assign member */}
-            <form onSubmit={handleAssignMember} className="flex flex-wrap gap-2">
-              <MemberPicker
-                members={allMembers}
-                value={assignMemberId}
-                onChange={setAssignMemberId}
-                placeholder={`Search member by name, mobile, or ID to assign to ${detailTrainer.fullName}...`}
-                className="flex-1 min-w-[220px]"
-              />
-              <button
-                type="submit"
-                disabled={saving || !assignMemberId}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#ffc8dd] px-4 py-2 text-xs font-medium text-[#0A1020] disabled:opacity-50"
-              >
-                <Users className="h-3.5 w-3.5" />
-                <span>Assign</span>
-              </button>
-            </form>
+            {canEditTrainer && (
+              <form onSubmit={handleAssignMember} className="flex flex-wrap gap-2">
+                <MemberPicker
+                  members={allMembers}
+                  value={assignMemberId}
+                  onChange={setAssignMemberId}
+                  placeholder={`Search member by name, mobile, or ID to assign to ${detailTrainer.fullName}...`}
+                  className="flex-1 min-w-[220px]"
+                />
+                <button
+                  type="submit"
+                  disabled={saving || !assignMemberId}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#ffc8dd] px-4 py-2 text-xs font-medium text-[#0A1020] disabled:opacity-50"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  <span>Assign</span>
+                </button>
+              </form>
+            )}
 
             {/* Assigned members list */}
             <div className="rounded-xl border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] overflow-hidden">
@@ -605,7 +613,7 @@ export default function TrainersPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         <StatusBadge status={m.status} />
-                        {trainers.filter((t) => t.id !== detailTrainer.id && t.status === 'ACTIVE').length > 0 && (
+                        {canEditTrainer && trainers.filter((t) => t.id !== detailTrainer.id && t.status === 'ACTIVE').length > 0 && (
                           <select
                             defaultValue=""
                             disabled={saving}
@@ -625,14 +633,16 @@ export default function TrainersPage() {
                               ))}
                           </select>
                         )}
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => handleUnassignMember(m.id)}
-                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
-                        >
-                          Remove
-                        </button>
+                        {canEditTrainer && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleUnassignMember(m.id)}
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

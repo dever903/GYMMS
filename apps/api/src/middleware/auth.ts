@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { evaluateGymAccess } from '../lib/gym-access-store';
+import { evaluateGymAccess, evaluateMaintenanceMode } from '../lib/gym-access-store';
 import { prisma } from '../lib/prisma';
 import { findStaffByUserId, ModulePermission, PermissionModule } from '../lib/luxury-store';
 import { getGymFeatureFlags } from '../lib/superadmin-store';
@@ -164,7 +164,7 @@ const PERMISSION_TO_MODULE: Partial<
 };
 
 export function requireModulePermission(
-  module: PermissionModule,
+  module: PermissionModule | 'biometric',
   action: keyof ModulePermission,
   fallbackRoles: Role[] = ['SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER']
 ) {
@@ -194,11 +194,20 @@ export function requireModulePermission(
     }
 
     const staffAccess = req.user.gymId ? findStaffByUserId(req.user.gymId, req.user.sub) : undefined;
-    if (staffAccess?.permissions?.modules) {
-      if (staffAccess.permissions.modules[module]?.[action]) {
+    if (staffAccess?.isActive === false) {
+      throw new AppError(403, 'ACCOUNT_DISABLED', 'Your staff account has been deactivated');
+    }
+    const modPerms = (
+      staffAccess?.permissions?.modules as Record<string, ModulePermission | undefined> | undefined
+    )?.[module];
+    if (staffAccess?.permissions?.modules && modPerms) {
+      if (modPerms[action]) {
         next();
         return;
       }
+      throw new AppError(403, 'FORBIDDEN', `Permission "${module}.${action}" is disabled by admin`);
+    }
+    if (staffAccess?.permissions?.modules && module !== 'biometric') {
       throw new AppError(403, 'FORBIDDEN', `Permission "${module}.${action}" is disabled by admin`);
     }
 
@@ -241,6 +250,9 @@ export function requirePermission(...requiredPermissions: Permission[]) {
     const isStaffRole = ['BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER', 'ACCOUNTANT'].includes(role);
     const staffAccess =
       isStaffRole && req.user.gymId ? findStaffByUserId(req.user.gymId, req.user.sub) : undefined;
+    if (staffAccess?.isActive === false) {
+      throw new AppError(403, 'ACCOUNT_DISABLED', 'Your staff account has been deactivated');
+    }
 
     if (staffAccess?.permissions?.modules) {
       const modules = staffAccess.permissions.modules;
@@ -309,9 +321,15 @@ export function requireTenant(req: Request, _res: Response, next: NextFunction):
   }
 
   const gymId = req.user.gymId;
-  prisma.gym
-    .findUnique({ where: { id: gymId }, select: { status: true, createdAt: true } })
-    .then((gym) => {
+  const userId = req.user.sub;
+  Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { isActive: true } }),
+    prisma.gym.findUnique({ where: { id: gymId }, select: { status: true, createdAt: true } }),
+  ])
+    .then(([dbUser, gym]) => {
+      if (!dbUser || !dbUser.isActive) {
+        return next(new AppError(403, 'ACCOUNT_DISABLED', 'Your account has been deactivated'));
+      }
       if (!gym) {
         return next(new AppError(404, 'GYM_NOT_FOUND', 'Gym tenant not found'));
       }
@@ -321,6 +339,17 @@ export function requireTenant(req: Request, _res: Response, next: NextFunction):
             403,
             'GYM_SUSPENDED',
             'Your gym account has been suspended. Contact Admin at 6398743132.'
+          )
+        );
+      }
+      const maint = evaluateMaintenanceMode(gymId);
+      if (maint.inMaintenance && (maint.target === 'ADMIN' || maint.target === 'BOTH')) {
+        return next(
+          new AppError(
+            403,
+            'ADMIN_MAINTENANCE',
+            maint.message ||
+              'Admin panel is currently undergoing scheduled maintenance. Please check back shortly.'
           )
         );
       }

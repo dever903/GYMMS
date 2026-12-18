@@ -93,7 +93,14 @@ router.post(
     }
 
     const settings = getPlatformSettings();
-    if (admin.totpEnabled || (settings.enforce2FA && admin.totpEnabled)) {
+    if (settings.enforce2FA && !admin.totpEnabled) {
+      throw new AppError(
+        403,
+        'TOTP_SETUP_REQUIRED',
+        '2FA is enforced by platform settings. Enable authenticator 2FA before logging in.'
+      );
+    }
+    if (admin.totpEnabled) {
       if (!admin.totpSecret) {
         throw new AppError(403, '2FA_REQUIRED', '2FA is enforced by platform settings');
       }
@@ -259,6 +266,8 @@ router.post(
 
 router.post(
   '/auth/verify-2fa',
+  authRateLimiter,
+  requireRecentReauth(10),
   asyncHandler(async (req, res) => {
     const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
     const admin = findSuperAdminById(req.superAdmin!.sub);
@@ -282,6 +291,7 @@ router.post(
 
 router.post(
   '/auth/reauth',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const body = z
       .object({
@@ -290,13 +300,32 @@ router.post(
       })
       .parse(req.body);
     const admin = findSuperAdminById(req.superAdmin!.sub);
-    if (!admin || !(await verifyPassword(body.password, admin.passwordHash))) {
+    if (!admin) {
+      throw new AppError(401, 'INVALID_PASSWORD', 'Password verification failed');
+    }
+    if (admin.lockedUntil && new Date(admin.lockedUntil).getTime() > Date.now()) {
+      throw new AppError(429, 'ACCOUNT_LOCKED', 'Too many failed attempts. Try again later.');
+    }
+    if (!(await verifyPassword(body.password, admin.passwordHash))) {
+      const fails = admin.failedAttempts + 1;
+      updateSuperAdminRecord(admin.id, {
+        failedAttempts: fails,
+        lockedUntil: fails >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null,
+      });
       throw new AppError(401, 'INVALID_PASSWORD', 'Password verification failed');
     }
     if (admin.totpEnabled && admin.totpSecret) {
       if (!body.totpCode || !verifyTotp(admin.totpSecret, body.totpCode)) {
+        const fails = admin.failedAttempts + 1;
+        updateSuperAdminRecord(admin.id, {
+          failedAttempts: fails,
+          lockedUntil: fails >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null,
+        });
         throw new AppError(401, 'INVALID_2FA', 'Valid 2FA code required');
       }
+    }
+    if (admin.failedAttempts > 0 || admin.lockedUntil) {
+      updateSuperAdminRecord(admin.id, { failedAttempts: 0, lockedUntil: null });
     }
     const token = signSuperAdminToken({
       sub: admin.id,
@@ -1029,21 +1058,11 @@ router.post(
     if (body.confirmText.trim().toUpperCase() !== 'RESTORE') {
       throw new AppError(400, 'CONFIRMATION_REQUIRED', 'Type RESTORE to confirm');
     }
-    const preBackup = await createBackupSnapshot('pre-restore');
-    recordSuperAdminAudit({
-      actorId: req.superAdmin!.sub,
-      actorEmail: req.superAdmin!.email,
-      action: 'PLATFORM_RESTORE_VERIFIED',
-      targetGymId: null,
-      before: null,
-      after: { restoredFrom: body.filename, preRestoreBackup: preBackup.filename },
-      ip: req.ip ?? '127.0.0.1',
-    });
-
-    res.json({
-      success: true,
-      data: { dryRun: false, preRestoreBackup: preBackup.filename, restoredFrom: body.filename },
-    });
+    throw new AppError(
+      501,
+      'NOT_IMPLEMENTED',
+      'Automated database restore from backup is not implemented; contact platform operations.'
+    );
   })
 );
 
@@ -1175,12 +1194,15 @@ router.get(
   requireRecentReauth(10),
   asyncHandler(async (req, res) => {
     const gymId = typeof req.query.gymId === 'string' && req.query.gymId ? req.query.gymId : undefined;
-    const role = typeof req.query.role === 'string' && req.query.role ? req.query.role : undefined;
+    const role = z
+      .enum(['GYM_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER', 'ACCOUNTANT'])
+      .optional()
+      .parse(typeof req.query.role === 'string' && req.query.role ? req.query.role : undefined);
 
     const users = await prisma.user.findMany({
       where: {
         role: role
-          ? (role as 'GYM_OWNER' | 'BRANCH_MANAGER' | 'RECEPTIONIST' | 'TRAINER' | 'ACCOUNTANT')
+          ? role
           : { in: ['GYM_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER', 'ACCOUNTANT'] },
         ...(gymId ? { gymId } : {}),
       },
@@ -1277,21 +1299,27 @@ router.put(
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { id: true, name: true, createdAt: true } });
     if (!gym) throw new AppError(404, 'GYM_NOT_FOUND', 'Gym not found');
 
+    const optionalIsoDate = z
+      .string()
+      .refine((v) => !Number.isNaN(Date.parse(v)), { message: 'Invalid date format' })
+      .nullable()
+      .optional();
+
     const body = z
       .object({
         accessStatus: z.enum(['TRIAL', 'ACTIVE_PLAN', 'LOCKED']).optional(),
         isManuallyLocked: z.boolean().optional(),
         lockReason: z.string().max(300).nullable().optional(),
         planName: z.string().max(120).nullable().optional(),
-        planStartsAt: z.string().nullable().optional(),
-        planEndsAt: z.string().nullable().optional(),
-        unlockFrom: z.string().nullable().optional(),
-        unlockUntil: z.string().nullable().optional(),
-        trialEndsAt: z.string().nullable().optional(),
+        planStartsAt: optionalIsoDate,
+        planEndsAt: optionalIsoDate,
+        unlockFrom: optionalIsoDate,
+        unlockUntil: optionalIsoDate,
+        trialEndsAt: optionalIsoDate,
         maintenanceEnabled: z.boolean().optional(),
         maintenanceTarget: z.enum(['WEBSITE', 'ADMIN', 'BOTH']).optional(),
-        maintenanceFrom: z.string().nullable().optional(),
-        maintenanceUntil: z.string().nullable().optional(),
+        maintenanceFrom: optionalIsoDate,
+        maintenanceUntil: optionalIsoDate,
         maintenanceMessage: z.string().max(300).nullable().optional(),
       })
       .parse(req.body ?? {});

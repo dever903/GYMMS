@@ -13,8 +13,12 @@ export function SiteComingSoon({
   maintenanceMessage?: string | null;
 }) {
   const isMaint = reason === 'MAINTENANCE';
-  const formattedUntil = maintenanceUntil
-    ? new Intl.DateTimeFormat('en-IN', {
+  const formattedUntil = (() => {
+    if (!maintenanceUntil) return null;
+    const d = new Date(maintenanceUntil);
+    if (Number.isNaN(d.getTime())) return null;
+    return (
+      new Intl.DateTimeFormat('en-IN', {
         day: '2-digit',
         month: 'short',
         year: 'numeric',
@@ -22,8 +26,9 @@ export function SiteComingSoon({
         minute: '2-digit',
         hour12: true,
         timeZone: 'Asia/Kolkata',
-      }).format(new Date(maintenanceUntil)) + ' IST'
-    : null;
+      }).format(d) + ' IST'
+    );
+  })();
 
   return (
     <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#0A1020] px-6 text-center text-[#CDB4DB]">

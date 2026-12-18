@@ -43,6 +43,9 @@ export default function SpendPage() {
   const { toast } = useToast();
   const { user } = useAuth();
   const canAddSpend = hasModulePermission(user, 'spend', 'add');
+  const canEditSpend = hasModulePermission(user, 'spend', 'edit');
+  const canDeleteSpend = hasModulePermission(user, 'spend', 'delete');
+  const canExportSpend = hasModulePermission(user, 'spend', 'export');
   const [dateRange, setDateRange] = useState<DateRangeValue>(getInitialDateRange);
   const [categories, setCategories] = useState<SpendCategory[]>([]);
   const [items, setItems] = useState<SpendItem[]>([]);
@@ -308,15 +311,17 @@ export default function SpendPage() {
                 Total in range: {formatCurrency(totalSpend)}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleExport}
-              disabled={items.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] px-3 py-1.5 text-xs font-medium text-[#CDB4DB] disabled:opacity-40"
-            >
-              <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>Export CSV</span>
-            </button>
+            {canExportSpend && (
+              <button
+                type="button"
+                onClick={handleExport}
+                disabled={items.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#CDB4DB]/[0.08] bg-[#151F35] px-3 py-1.5 text-xs font-medium text-[#CDB4DB] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <span>Export CSV</span>
+              </button>
+            )}
           </div>
 
           {loading ? (
@@ -362,22 +367,26 @@ export default function SpendPage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openEditSpend(item)}
-                            className="rounded-lg p-1.5 text-[#8996AD] hover:text-[#CDB4DB]"
-                            title="Edit spend"
-                          >
-                            <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSoftDelete(item)}
-                            className="rounded-lg p-1.5 text-[#8996AD] hover:text-rose-400"
-                            title="Move to Recycle Bin"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-                          </button>
+                          {canEditSpend && (
+                            <button
+                              type="button"
+                              onClick={() => openEditSpend(item)}
+                              className="rounded-lg p-1.5 text-[#8996AD] hover:text-[#CDB4DB]"
+                              title="Edit spend"
+                            >
+                              <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                          )}
+                          {canDeleteSpend && (
+                            <button
+                              type="button"
+                              onClick={() => handleSoftDelete(item)}
+                              className="rounded-lg p-1.5 text-[#8996AD] hover:text-rose-400"
+                              title="Move to Recycle Bin"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

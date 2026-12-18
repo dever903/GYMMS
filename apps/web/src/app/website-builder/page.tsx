@@ -442,10 +442,33 @@ export default function WebsiteBuilderPage() {
     }
   };
 
+  const safeCompressImage = async (file: File, maxW = 1400): Promise<string | null> => {
+    if (!file.type.startsWith('image/')) {
+      toast({ title: 'Invalid file type', description: 'Please select an image file.', variant: 'error' });
+      return null;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast({ title: 'Image too large', description: 'Maximum allowed image size is 10MB.', variant: 'error' });
+      return null;
+    }
+    try {
+      return await compressImage(file, maxW);
+    } catch (err) {
+      toast({
+        title: 'Failed to process image',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+      return null;
+    }
+  };
+
   const handleRevert = async () => {
     try {
       const res = await apiFetch<{ config: any }>('/website/revert', { method: 'POST' });
       setDraft(res.config?.draftConfig || res.config);
+      setCustomDomain(res.config?.customDomain ?? '');
+      setUndoDraft(null);
       setHasUnsaved(false);
       toast({ title: 'Reverted to last published version', variant: 'info' });
     } catch (err) {
@@ -550,11 +573,11 @@ export default function WebsiteBuilderPage() {
               y: patch.y !== undefined ? patch.y : (existing.y ?? 0),
               scale: patch.scale !== undefined ? patch.scale : (existing.scale ?? 1),
               rotate: patch.rotate !== undefined ? patch.rotate : (existing.rotate ?? 0),
-              widthPct: patch.widthPct !== undefined ? patch.widthPct : existing.widthPct,
-              width: patch.width !== undefined ? patch.width : existing.width,
-              height: patch.height !== undefined ? patch.height : existing.height,
-              offsetX: patch.offsetX !== undefined ? patch.offsetX : existing.offsetX,
-              offsetY: patch.offsetY !== undefined ? patch.offsetY : existing.offsetY,
+              widthPct: 'widthPct' in patch ? patch.widthPct : existing.widthPct,
+              width: 'width' in patch ? patch.width : existing.width,
+              height: 'height' in patch ? patch.height : existing.height,
+              offsetX: 'offsetX' in patch ? patch.offsetX : existing.offsetX,
+              offsetY: 'offsetY' in patch ? patch.offsetY : existing.offsetY,
             },
           },
         },
@@ -1142,7 +1165,8 @@ export default function WebsiteBuilderPage() {
                         const f = e.target.files?.[0];
                         e.target.value = '';
                         if (!f) return;
-                        const dataUrl = await compressImage(f, 1400);
+                        const dataUrl = await safeCompressImage(f, 1400);
+                        if (!dataUrl) return;
                         updateDraft((d) => ({ ...d, hero: { ...d.hero, image: dataUrl } }));
                       }}
                     />
@@ -1840,7 +1864,8 @@ export default function WebsiteBuilderPage() {
                             const f = e.target.files?.[0];
                             e.target.value = '';
                             if (!f) return;
-                            const img = await compressImage(f, 1400);
+                            const img = await safeCompressImage(f, 1400);
+                            if (!img) return;
                             setNewMachine((m) => ({ ...m, image: img }));
                           }}
                         />
@@ -2017,7 +2042,9 @@ export default function WebsiteBuilderPage() {
                           const files = Array.from(e.target.files || []);
                           e.target.value = '';
                           if (files.length === 0) return;
-                          const urls = await Promise.all(files.slice(0, 8).map((f) => compressImage(f, 1000)));
+                          const results = await Promise.all(files.slice(0, 8).map((f) => safeCompressImage(f, 1000)));
+                          const urls = results.filter((u): u is string => Boolean(u));
+                          if (urls.length === 0) return;
                           updateDraft((d) => {
                             const existing = d.galleryItems || [];
                             const added = urls.map((url, idx) => ({
@@ -2368,8 +2395,9 @@ export default function WebsiteBuilderPage() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={publishing || !isWbEnabled('wbPublish')}
                     onClick={handlePublish}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#D1F568] px-4 py-2 font-semibold text-[#0A1020]"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#D1F568] px-4 py-2 font-semibold text-[#0A1020] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Check className="h-3.5 w-3.5" />
                     <span>Publish Changes</span>
@@ -2575,7 +2603,8 @@ export default function WebsiteBuilderPage() {
                     const f = e.target.files?.[0];
                     e.target.value = '';
                     if (!f) return;
-                    const img = await compressImage(f, 800);
+                    const img = await safeCompressImage(f, 800);
+                    if (!img) return;
                     setEditMachineTarget((prev) => (prev ? { ...prev, image: img } : prev));
                   }}
                 />
@@ -2664,7 +2693,8 @@ export default function WebsiteBuilderPage() {
                     const f = e.target.files?.[0];
                     e.target.value = '';
                     if (!f) return;
-                    const url = await compressImage(f, 1000);
+                    const url = await safeCompressImage(f, 1000);
+                    if (!url) return;
                     setEditGalleryTarget((prev: any) => (prev ? { ...prev, url } : prev));
                   }}
                 />

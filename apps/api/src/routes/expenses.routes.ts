@@ -17,6 +17,7 @@ const createExpenseSchema = z.object({
 // GET /api/expenses
 router.get(
   '/',
+  requireRole('SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'RECEPTIONIST'),
   requirePermission('billing:read'),
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId;

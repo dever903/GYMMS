@@ -36,6 +36,7 @@ export function EasyRenewModal({ open, onClose, member, onSuccess }: EasyRenewMo
   const [endDate, setEndDate] = useState('');
   const [discount, setDiscount] = useState('0');
   const [paidAmount, setPaidAmount] = useState('');
+  const [paidManuallyEdited, setPaidManuallyEdited] = useState(false);
   const [paymentMode, setPaymentMode] = useState('UPI');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
@@ -65,6 +66,14 @@ export function EasyRenewModal({ open, onClose, member, onSuccess }: EasyRenewMo
       }
     }
     setStartDate(smartStart);
+    setEndDate('');
+    setPlanId('');
+    setDiscount('0');
+    setPaidAmount('');
+    setPaidManuallyEdited(false);
+    setPaymentMode('UPI');
+    setDueDate('');
+    setNotes('');
     setReceipt(null);
   }, [open, member]);
 
@@ -80,11 +89,10 @@ export function EasyRenewModal({ open, onClose, member, onSuccess }: EasyRenewMo
   }, [selectedPlan, startDate]);
 
   useEffect(() => {
-    if (selectedPlan) {
-      setPaidAmount(String(Math.max(0, Number(selectedPlan.price || 0) - Number(discount || 0))));
+    if (selectedPlan && !paidManuallyEdited) {
+      setPaidAmount(String(finalAmount));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planId]);
+  }, [selectedPlan, finalAmount, paidManuallyEdited]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -197,7 +205,10 @@ export function EasyRenewModal({ open, onClose, member, onSuccess }: EasyRenewMo
             <select
               required
               value={planId}
-              onChange={(e) => setPlanId(e.target.value)}
+              onChange={(e) => {
+                setPlanId(e.target.value);
+                setPaidManuallyEdited(false);
+              }}
               className="mt-1 w-full rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#0A1020] px-3 py-2 text-sm"
             >
               <option value="">Select plan</option>
@@ -254,7 +265,10 @@ export function EasyRenewModal({ open, onClose, member, onSuccess }: EasyRenewMo
                 type="number"
                 min="0"
                 value={paidAmount}
-                onChange={(e) => setPaidAmount(e.target.value)}
+                onChange={(e) => {
+                  setPaidManuallyEdited(true);
+                  setPaidAmount(e.target.value);
+                }}
                 className="mt-1 w-full rounded-lg border border-[#CDB4DB]/[0.08] dark:border-[#CDB4DB]/[0.08] bg-[#1B2942] dark:bg-[#0A1020] px-3 py-2 text-sm tabular-nums"
               />
             </div>

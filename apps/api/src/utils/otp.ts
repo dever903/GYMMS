@@ -48,6 +48,7 @@ export async function sendTransactionalEmail(options: TransactionalEmailOptions)
     try {
       const res = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
+        signal: AbortSignal.timeout(12000),
         headers: {
           'api-key': env.BREVO_API_KEY,
           'Content-Type': 'application/json',
@@ -123,6 +124,9 @@ export async function sendTransactionalEmail(options: TransactionalEmailOptions)
         host: env.SMTP_HOST,
         port: env.SMTP_PORT ?? 587,
         secure: (env.SMTP_PORT ?? 587) === 465,
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 12000,
         auth: {
           user: env.SMTP_USER,
           pass: env.SMTP_PASS,

@@ -164,6 +164,12 @@ export function AgencyProTemplate({
                   <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-2">
                     <Link
                       href={`${basePath}/contact#enquiry`}
+                      onClick={(e) => {
+                        if (isPreview && onNavigatePage) {
+                          e.preventDefault();
+                          onNavigatePage('contact');
+                        }
+                      }}
                       className="inline-flex min-h-[48px] w-full sm:w-auto items-center justify-center px-7 py-3.5 text-sm font-extrabold uppercase tracking-wider text-[#0A1020] shadow-lg transition-transform hover:-translate-y-0.5"
                       style={{ backgroundColor: 'var(--site-primary)', borderRadius: 'var(--site-radius)' }}
                     >
@@ -171,6 +177,12 @@ export function AgencyProTemplate({
                     </Link>
                     <Link
                       href={`${basePath}/machines`}
+                      onClick={(e) => {
+                        if (isPreview && onNavigatePage) {
+                          e.preventDefault();
+                          onNavigatePage('machines');
+                        }
+                      }}
                       className="inline-flex min-h-[48px] w-full sm:w-auto items-center justify-center border px-7 py-3.5 text-sm font-bold uppercase tracking-wider transition-colors"
                       style={{ borderColor: 'color-mix(in srgb, var(--site-text) 28%, transparent)', borderRadius: 'var(--site-radius)' }}
                     >
@@ -275,7 +287,19 @@ export function AgencyProTemplate({
                   <p className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--site-primary)' }}>Equipment</p>
                   <h2 className="mt-1 r-step-2 font-black uppercase" style={{ fontFamily: 'var(--site-font-heading)' }}>Our Machines</h2>
                 </div>
-                <Link href={`${basePath}/machines`} className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase" style={{ color: 'var(--site-accent)' }}>View All →</Link>
+                <Link
+                  href={`${basePath}/machines`}
+                  onClick={(e) => {
+                    if (isPreview && onNavigatePage) {
+                      e.preventDefault();
+                      onNavigatePage('machines');
+                    }
+                  }}
+                  className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase"
+                  style={{ color: 'var(--site-accent)' }}
+                >
+                  View All →
+                </Link>
               </div>
               {machines.length > 0 ? (
                 <SiteMachinesGrid machines={machines.slice(0, 6)} />
@@ -316,6 +340,12 @@ export function AgencyProTemplate({
                       </div>
                       <Link
                         href={`${basePath}/contact#enquiry`}
+                        onClick={(e) => {
+                          if (isPreview && onNavigatePage) {
+                            e.preventDefault();
+                            onNavigatePage('contact');
+                          }
+                        }}
                         className="mt-6 flex min-h-[48px] items-center justify-center py-2.5 text-center text-sm font-extrabold uppercase tracking-wider"
                         style={{
                           borderRadius: 'var(--site-radius)',
@@ -340,7 +370,19 @@ export function AgencyProTemplate({
                     <p className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--site-primary)' }}>Coaching Team</p>
                     <h2 className="mt-1 r-step-2 font-black uppercase" style={{ fontFamily: 'var(--site-font-heading)' }}>Meet Our Trainers</h2>
                   </div>
-                  <Link href={`${basePath}/about`} className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase" style={{ color: 'var(--site-accent)' }}>All Trainers →</Link>
+                  <Link
+                    href={`${basePath}/about`}
+                    onClick={(e) => {
+                      if (isPreview && onNavigatePage) {
+                        e.preventDefault();
+                        onNavigatePage('about');
+                      }
+                    }}
+                    className="inline-flex min-h-[44px] items-center text-sm font-bold uppercase"
+                    style={{ color: 'var(--site-accent)' }}
+                  >
+                    All Trainers →
+                  </Link>
                 </div>
                 <div className="r-grid-auto" style={{ '--grid-min': '220px', '--grid-gap': 'var(--space-md)' } as React.CSSProperties}>
                   {trainers.slice(0, 4).map((t) => (

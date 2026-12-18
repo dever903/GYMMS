@@ -111,6 +111,7 @@ export const ALL_FEATURE_MODULES = [
   'backupDownload',
   'customSpendCategories',
   'advancedAnalytics',
+  'biometric',
   'websiteBuilder',
   'wbTemplates',
   'wbThemeColors',

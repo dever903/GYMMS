@@ -36,7 +36,7 @@ import {
   resolveIstDateRange,
 } from '../utils/ist-date';
 import { classifyMember, isLongInactive } from '../utils/member-classification';
-import { addDays, DateFilterPreset, resolveDateRange } from '../utils/membership';
+import { addDays, DateFilterPreset } from '../utils/membership';
 import { sendTransactionalEmail } from '../utils/otp';
 
 function escapeHtml(value: string): string {
@@ -68,6 +68,15 @@ function getIstMonthRef(now: Date, monthsBack: number, includeYear = false): {
 const router = Router();
 router.use(requireAuth);
 
+function getHidePhone(gymId: string, userId: string): boolean {
+  const staff = findStaffByUserId(gymId, userId);
+  return Boolean(staff?.permissions.restrictions.hidePhone);
+}
+
+function maskPhone(phone: string, hidePhone: boolean): string {
+  return hidePhone ? '******' + phone.slice(-4) : phone;
+}
+
 // GET /api/dashboard/owner
 router.get(
   '/owner',
@@ -83,7 +92,19 @@ router.get(
     const branchId = typeof req.query.branchId === 'string' && req.query.branchId ? req.query.branchId : undefined;
 
     const now = new Date();
-    const { from, to } = resolveDateRange(filter, customFrom, customTo, now);
+    const presetMap: Record<string, string> = {
+      today: 'today',
+      yesterday: 'yesterday',
+      '7d': 'last_7_days',
+      '30d': 'last_30_days',
+      this_month: 'this_month',
+      last_month: 'last_month',
+      custom: 'custom',
+    };
+    const { from, to } = resolveIstDateRange(
+      { preset: presetMap[filter] ?? filter, from: customFrom, to: customTo },
+      now
+    );
 
     const todayBounds = getIstDayBounds(now);
     const startOfToday = todayBounds.start;
@@ -200,10 +221,10 @@ router.get(
       }),
     ]);
 
-    // Group revenue into daily series
+    // Group revenue into daily series (IST date keys)
     const revMap = new Map<string, number>();
     for (const p of rangePayments) {
-      const day = p.paidAt.toISOString().slice(0, 10);
+      const day = getIstDayBounds(p.paidAt).dateKey;
       revMap.set(day, (revMap.get(day) ?? 0) + Number(p.amount));
     }
     const revenueSeries = Array.from(revMap.entries()).map(([date, amount]) => ({
@@ -813,6 +834,7 @@ router.get(
       },
     });
 
+    const hidePhone = getHidePhone(gymId, req.user!.sub);
     const results = candidates
       .filter((m) => {
         const phoneDigits = m.phone.replace(/\D/g, '');
@@ -835,7 +857,7 @@ router.get(
           photoUrl: m.photoUrl,
           memberCode: m.memberCode,
           fullName: m.fullName,
-          phone: m.phone,
+          phone: maskPhone(m.phone, hidePhone),
           email: m.email,
           gender: m.gender,
           status: m.status,
@@ -847,7 +869,7 @@ router.get(
           dueAmount: pendingDue,
           trainerId: extras.trainerId,
           emergencyContactName: m.emergencyContactName,
-          emergencyContactPhone: m.emergencyContactPhone,
+          emergencyContactPhone: m.emergencyContactPhone ? maskPhone(m.emergencyContactPhone, hidePhone) : m.emergencyContactPhone,
           emergencyContactRelation: extras.emergencyContactRelation,
         };
       });
@@ -875,12 +897,13 @@ async function handleExpiring(req: any, res: any) {
     },
   });
 
+  const hidePhone = getHidePhone(gymId, req.user!.sub);
   const mapItem = (ms: (typeof active)[number]) => ({
     membershipId: ms.id,
     memberId: ms.memberId,
     memberCode: ms.member.memberCode,
     fullName: ms.member.fullName,
-    phone: ms.member.phone,
+    phone: maskPhone(ms.member.phone, hidePhone),
     email: ms.member.email,
     planId: ms.planId,
     planName: ms.plan.name,
@@ -942,6 +965,7 @@ async function handleExpired(req: any, res: any) {
     },
   });
 
+  const hidePhone = getHidePhone(gymId, req.user!.sub);
   const expiredMembers = members
     .map((m) => ({ m, c: classifyMember(m, { now }) }))
     .filter(({ c }) => {
@@ -961,7 +985,7 @@ async function handleExpired(req: any, res: any) {
         memberId: m.id,
         memberCode: m.memberCode,
         fullName: m.fullName,
-        phone: m.phone,
+        phone: maskPhone(m.phone, hidePhone),
         email: m.email,
         planId: ms.planId,
         planName: ms.plan?.name ?? '',
@@ -987,6 +1011,7 @@ router.get('/expired', requireTenant, requirePermission('dashboard:view'), async
 router.get(
   '/dues',
   requireTenant,
+  requireRole('SUPER_ADMIN', 'GYM_OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'RECEPTIONIST'),
   requirePermission('billing:read'),
   asyncHandler(async (req, res) => {
     const gymId = req.tenantGymId;
@@ -1647,10 +1672,16 @@ router.get(
             where: { dueAmount: { gt: 0 }, status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] } },
             select: { dueAmount: true },
           },
+          payments: {
+            where: { status: 'COMPLETED' },
+            select: { paidAt: true, amount: true, status: true },
+          },
         },
       }),
       prisma.membershipPlan.findMany({ where: { gymId } }),
     ]);
+
+    const hidePhone = getHidePhone(gymId, req.user!.sub);
 
     const classified = allMembers.map((m) => ({
       member: m,
@@ -1668,7 +1699,7 @@ router.get(
         id: m.id,
         fullName: m.fullName,
         memberCode: m.memberCode,
-        phone: m.phone,
+        phone: maskPhone(m.phone, hidePhone),
         joinedAt: m.joinedAt,
         planName: m.memberships[0]?.plan?.name ?? 'No Plan',
       }));
@@ -1680,7 +1711,7 @@ router.get(
         memberId: x.member.id,
         memberCode: x.member.memberCode,
         fullName: x.member.fullName,
-        phone: x.member.phone,
+        phone: maskPhone(x.member.phone, hidePhone),
         email: x.member.email,
         planId: ms.planId,
         planName: ms.plan?.name ?? 'Membership',
@@ -1709,7 +1740,7 @@ router.get(
           memberId: x.member.id,
           memberCode: x.member.memberCode,
           fullName: x.member.fullName,
-          phone: x.member.phone,
+          phone: maskPhone(x.member.phone, hidePhone),
           email: x.member.email,
           planId: ms.planId,
           planName: ms.plan?.name ?? 'Membership',
@@ -1726,7 +1757,12 @@ router.get(
 
     // Member Growth Trend (last 6 months, IST - always non-empty label & count)
     const memberGrowthTrend: Array<{ label: string; month: string; joined: number; count: number; cumulative: number }> = [];
-    let running = Math.max(0, totalMembers - 24);
+    const windowStartRef = getIstMonthRef(now, 5);
+    const windowStartKey = windowStartRef.year * 12 + (windowStartRef.month - 1);
+    let running = allMembers.filter((mem) => {
+      const p = getIstDateParts(mem.joinedAt);
+      return p.year * 12 + (p.month - 1) < windowStartKey;
+    }).length;
     for (let m = 5; m >= 0; m--) {
       const { year, month, label } = getIstMonthRef(now, m);
       const joined = allMembers.filter((mem) => {
@@ -1840,6 +1876,7 @@ router.get(
     });
 
     const restricted = isFinancialRestricted(req, gymId);
+    const hidePhone = getHidePhone(gymId, req.user!.sub);
     const now = new Date();
     const istToday = getIstDayBounds(now);
     const ext = getExtendedSettings(gymId);
@@ -1984,7 +2021,7 @@ router.get(
           memberId: inv.memberId,
           memberName: inv.member.fullName,
           memberCode: inv.member.memberCode,
-          phone: inv.member.phone,
+          phone: maskPhone(inv.member.phone, hidePhone),
           invoiceNumber: inv.invoiceNumber,
           amount: Number(inv.dueAmount),
           dueDate: inv.dueDate,
@@ -2002,7 +2039,7 @@ router.get(
       rows = enqs.map((e) => ({
         id: e.id,
         fullName: e.fullName,
-        phone: e.phone,
+        phone: maskPhone(e.phone, hidePhone),
         source: e.source,
         status: e.status,
         interestedPlan: e.interestedPlan ?? '-',
@@ -2026,6 +2063,10 @@ router.get(
             where: { dueAmount: { gt: 0 }, status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] } },
             select: { dueAmount: true, paidAmount: true },
           },
+          payments: {
+            where: { status: 'COMPLETED' },
+            select: { paidAt: true, amount: true, status: true },
+          },
         },
       });
 
@@ -2044,7 +2085,7 @@ router.get(
             memberId: m.id,
             memberName: m.fullName,
             memberCode: m.memberCode,
-            phone: m.phone,
+            phone: maskPhone(m.phone, hidePhone),
             status: m.status,
             planName: c.latestMembership.plan?.name ?? 'Membership',
             endDate: c.latestMembership.endDate,
@@ -2064,6 +2105,10 @@ router.get(
             where: { dueAmount: { gt: 0 }, status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] } },
             select: { dueAmount: true, paidAmount: true },
           },
+          payments: {
+            where: { status: 'COMPLETED' },
+            select: { paidAt: true, amount: true, status: true },
+          },
         },
       });
 
@@ -2080,7 +2125,7 @@ router.get(
         memberId: m.id,
         memberName: m.fullName,
         memberCode: m.memberCode,
-        phone: m.phone,
+        phone: maskPhone(m.phone, hidePhone),
         status: m.status,
         planName: m.memberships[0]?.plan?.name ?? 'No Plan',
         endDate: m.memberships[0]?.endDate ?? null,
@@ -2154,6 +2199,10 @@ router.post(
           invoices: {
             where: { status: { notIn: ['CANCELLED', 'REFUNDED'] } },
             select: { dueAmount: true },
+          },
+          payments: {
+            where: { status: 'COMPLETED' },
+            select: { paidAt: true, amount: true, status: true },
           },
         },
         orderBy: { joinedAt: 'desc' },
@@ -2274,6 +2323,28 @@ router.post(
       html,
       senderName: gymName,
     });
+
+    if (!sent) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'EMAIL_SEND_FAILED',
+          message: 'Could not send daily report email. Please check Brevo/SMTP email settings and try again.',
+        },
+        data: {
+          sent: false,
+          recipient,
+          summary: {
+            todayRevenue,
+            pendingDueTotal,
+            pendingDueMembersCount: pendingDueMembers.length,
+            expiredMembersCount: expiredMembers.length,
+            newMembersCount: newMembersToday.length,
+          },
+        },
+      });
+      return;
+    }
 
     res.json({
       success: true,

@@ -753,6 +753,18 @@
   font-size: clamp(0.48rem, 0.9cqw, 0.85rem);
 }
 
+@media (max-width: 639px) {
+  .hc-hero-sub {
+    font-size: max(0.85rem, 1.05cqw);
+  }
+  .hc-hero-cta {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
 /* Desktop preview mode inside Website Builder always stays overlaid even in narrow split panes */
 [data-preview-device='desktop'] .hc-hero-zone {
   position: absolute !important;
@@ -765,6 +777,14 @@
   padding: 0 !important;
   background: transparent !important;
   border-top: none !important;
+}
+
+[data-preview-device='desktop'] .hc-hero-sub {
+  font-size: clamp(0.5rem, 1.05cqw, 1rem);
+}
+
+[data-preview-device='desktop'] .hc-hero-cta {
+  min-height: auto;
 }
 
 /* Website Builder Mobile (390px) & Tablet (768px) Preview overrides */

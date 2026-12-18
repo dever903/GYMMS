@@ -7,6 +7,7 @@ import {
   MAX_DAILY_BACKUPS,
   resolveSafeBackupPath,
 } from './lib/backup-service';
+import { hydrateBiometricFromDb } from './lib/biometric-store';
 import { getGymSettings, listExpenses } from './lib/dashboard-store';
 import { getExtendedSettings, listSpendEntries, updateExtendedSettings } from './lib/luxury-store';
 import { resolveIstDateRange } from './utils/ist-date';
@@ -20,6 +21,7 @@ import {
 import activityRoutes from './routes/activity.routes';
 import authRoutes from './routes/auth.routes';
 import billingRoutes from './routes/billing.routes';
+import biometricRouter, { iclockRouter } from './routes/biometric.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import expensesRoutes from './routes/expenses.routes';
 import membersRoutes from './routes/members.routes';
@@ -51,6 +53,16 @@ if (process.env.NODE_ENV === 'development') {
   });
 }
 
+// Hydrate biometric state when running against PostgreSQL (non-blocking)
+void hydrateBiometricFromDb();
+
+// eSSL / ZKTeco ADMS (iClock) device protocol — parse raw text bodies before express.json()
+app.use(
+  '/iclock',
+  express.text({ type: ['text/plain', 'application/octet-stream', '*/*'], limit: '1mb' }),
+  iclockRouter
+);
+
 // Capture rawBody for Razorpay HMAC webhook signature verification
 app.use(
   express.json({
@@ -79,6 +91,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/members', membersRoutes);
 app.use('/api/plans', plansRoutes);
 app.use('/api/billing', billingRoutes);
+app.use('/api/biometric', biometricRouter);
 app.use('/api/trainers', trainersRoutes);
 app.use('/api/expenses', expensesRoutes);
 app.use('/api/spend', spendRoutes);
@@ -223,10 +236,9 @@ app.get(
 app.post(
   '/api/settings/backups',
   requireAuth,
-  requireTenant,
-  requireModulePermission('settings', 'edit', ['SUPER_ADMIN', 'GYM_OWNER']),
+  requireRole('SUPER_ADMIN'),
   asyncHandler(async (_req, res) => {
-    const created = await createBackupSnapshot('manual');
+    const { filePath: _omit, ...created } = await createBackupSnapshot('manual');
     res.status(201).json({ success: true, data: created });
   })
 );

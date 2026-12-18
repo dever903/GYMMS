@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireModulePermission, requirePermission, requireTenant } from '../middleware/auth';
 import { recordAuditLog } from '../utils/audit';
-import { getExtendedSettings, logActivity, moveToRecycleBin } from '../lib/luxury-store';
+import { findStaffByUserId, getExtendedSettings, logActivity, moveToRecycleBin } from '../lib/luxury-store';
 import { AppError, asyncHandler } from '../utils/errors';
 import { getMemberScopeId } from '../utils/memberScope';
 import { addDays } from '../utils/membership';
@@ -17,6 +17,79 @@ import {
 } from '../utils/razorpay';
 
 const router = Router();
+
+function enforceStaffDiscountLimit(gymId: string, userId: string, subtotal: number, discount: number) {
+  if (discount <= 0) return;
+  const staff = findStaffByUserId(gymId, userId);
+  const maxPct = staff?.permissions.restrictions.maxDiscountPct;
+  if (typeof maxPct === 'number' && maxPct >= 0 && maxPct < 100) {
+    const maxAllowed = Number(((subtotal * maxPct) / 100).toFixed(2));
+    if (discount > maxAllowed + 0.01) {
+      throw new AppError(
+        403,
+        'DISCOUNT_LIMIT_EXCEEDED',
+        `Discount exceeds your allowed limit of ${maxPct}% (max ₹${maxAllowed})`
+      );
+    }
+  }
+}
+
+async function activateClearedMembershipAndMember(
+  tx: Prisma.TransactionClient,
+  invoice: { gymId: string; memberId: string; membershipId: string | null },
+  todayStart: Date
+) {
+  if (invoice.membershipId) {
+    const ms = await tx.memberMembership.findFirst({
+      where: { id: invoice.membershipId, gymId: invoice.gymId },
+    });
+    if (ms && ms.status === 'PENDING' && new Date(ms.endDate).getTime() >= todayStart.getTime()) {
+      await tx.memberMembership.update({
+        where: { id: ms.id },
+        data: { status: 'ACTIVE' },
+      });
+    }
+  }
+
+  const remainingUnpaid = await tx.invoice.count({
+    where: {
+      memberId: invoice.memberId,
+      gymId: invoice.gymId,
+      dueAmount: { gt: 0 },
+      status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] },
+    },
+  });
+  const activeMembership = await tx.memberMembership.findFirst({
+    where: {
+      memberId: invoice.memberId,
+      gymId: invoice.gymId,
+      status: 'ACTIVE',
+      endDate: { gte: todayStart },
+    },
+  });
+  if (remainingUnpaid === 0 && activeMembership) {
+    await tx.member.updateMany({
+      where: { id: invoice.memberId, gymId: invoice.gymId, status: 'EXPIRED' },
+      data: { status: 'ACTIVE' },
+    });
+  }
+}
+
+async function nextMemberCode(tx: Prisma.TransactionClient, gymId: string): Promise<string> {
+  const existing = await tx.member.findMany({
+    where: { gymId },
+    select: { memberCode: true },
+  });
+  let maxNum = 0;
+  for (const m of existing) {
+    const match = m.memberCode.match(/(\d+)$/);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return `GYM-${String(Math.max(maxNum, existing.length) + 1).padStart(4, '0')}`;
+}
 
 const createInvoiceSchema = z.object({
   memberId: z.string().min(1),
@@ -143,6 +216,9 @@ router.post(
               status: newDue <= 0 ? 'PAID' : 'PARTIALLY_PAID',
             },
           });
+          if (newDue <= 0) {
+            await activateClearedMembershipAndMember(tx, invoice, getIstDayBounds(new Date()).start);
+          }
         });
       }
     }
@@ -251,6 +327,7 @@ router.post(
     }
 
     const discount = Math.min(body.subtotal, body.discount);
+    enforceStaffDiscountLimit(gymId, req.user!.sub, body.subtotal, discount);
     const taxable = Math.max(0, body.subtotal - discount);
     const gstAmount = Number(((taxable * body.gstRate) / 100).toFixed(2));
     const totalAmount = Number((taxable + gstAmount).toFixed(2));
@@ -334,6 +411,9 @@ async function handleRecordInvoicePayment(
 
     if (invoice.status === 'CANCELLED' || invoice.status === 'REFUNDED') {
       throw new AppError(400, 'INVALID_INVOICE_STATUS', 'Cannot record payment for cancelled/refunded invoice');
+    }
+    if (body.amount > Number(invoice.dueAmount) + 0.01) {
+      throw new AppError(400, 'OVERPAYMENT_NOT_ALLOWED', 'Payment amount exceeds pending due');
     }
 
     const payment = await tx.payment.create({
@@ -741,7 +821,7 @@ router.post(
           throw new AppError(400, 'BRANCH_REQUIRED', 'No branch configured for this gym');
         }
         const memberCode =
-          body.memberCode?.trim() || `GYM-${String(gymMembers.length + 1).padStart(4, '0')}`;
+          body.memberCode?.trim() || (await nextMemberCode(tx, gymId));
         member = await tx.member.create({
           data: {
             gymId,
@@ -853,6 +933,7 @@ router.post(
       const effectiveGstRate = extSettings.gstEnabled === false ? 0 : (body.gstRate || 0);
       const subtotal = planPrice;
       const discount = Math.min(subtotal, Math.max(0, body.discount || 0));
+      enforceStaffDiscountLimit(gymId, req.user!.sub, subtotal, discount);
       const taxable = Math.max(0, subtotal - discount);
       const gstAmount = Number(((taxable * effectiveGstRate) / 100).toFixed(2));
       const totalAmount = Number((taxable + gstAmount).toFixed(2));
@@ -867,9 +948,15 @@ router.post(
       let isActiveWindow = false;
       if (selectedPlan) {
         const mStart = body.planStartDate ? parseIstDateNoon(body.planStartDate) : paidAtDate;
+        if (Number.isNaN(mStart.getTime())) {
+          throw new AppError(400, 'INVALID_DATE', 'Invalid membership start date');
+        }
         const mEnd = body.planEndDate
           ? parseIstDateNoon(body.planEndDate)
           : addDays(mStart, selectedPlan.durationDays);
+        if (Number.isNaN(mEnd.getTime())) {
+          throw new AppError(400, 'INVALID_DATE', 'Invalid membership end date');
+        }
         isActiveWindow = mEnd.getTime() >= todayStart.getTime();
         if (isCompleteFeePaid) {
           await tx.memberMembership.updateMany({
@@ -1107,6 +1194,9 @@ router.post(
       if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
 
       if (existingPayment) {
+        if (existingPayment.gymId !== invoice.gymId || existingPayment.invoiceId !== invoice.id) {
+          throw new AppError(409, 'PAYMENT_CONFLICT', 'Payment ID is already linked to a different invoice or gym');
+        }
         return { payment: existingPayment, invoice, idempotent: true };
       }
 
@@ -1138,6 +1228,8 @@ router.post(
           status: 'PAID',
         },
       });
+
+      await activateClearedMembershipAndMember(tx, invoice, getIstDayBounds(new Date()).start);
 
       return { payment, invoice: updatedInvoice };
     });

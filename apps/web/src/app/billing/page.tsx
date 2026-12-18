@@ -163,6 +163,7 @@ export default function BillingPage() {
   const [acceptInvoiceId, setAcceptInvoiceId] = useState('');
   const [acceptFullName, setAcceptFullName] = useState('');
   const [acceptPhone, setAcceptPhone] = useState('');
+  const [acceptDupMember, setAcceptDupMember] = useState<MemberOption | null>(null);
   const [acceptRelation, setAcceptRelation] = useState('');
   const [acceptEmail, setAcceptEmail] = useState('');
   const [acceptPhotoUrl, setAcceptPhotoUrl] = useState('');
@@ -347,6 +348,27 @@ export default function BillingPage() {
     reader.readAsDataURL(file);
   };
 
+  useEffect(() => {
+    if (!acceptOpen || acceptMode !== 'new' || acceptPhone.length !== 10) {
+      setAcceptDupMember(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiFetch<{ members: MemberOption[] }>(
+          `/dashboard/members/search?q=${encodeURIComponent(acceptPhone)}`
+        );
+        const exact = (res.members || []).find(
+          (m) => (m.phone || '').replace(/\D/g, '').slice(-10) === acceptPhone
+        );
+        setAcceptDupMember(exact || null);
+      } catch {
+        setAcceptDupMember(null);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [acceptOpen, acceptMode, acceptPhone]);
+
   const invalidateBillingSync = () => {
     queryClient.invalidateQueries({ queryKey: ['running-members'] });
     queryClient.invalidateQueries({ queryKey: ['expired-members'] });
@@ -409,6 +431,7 @@ export default function BillingPage() {
       setAcceptInvoiceId('');
       setAcceptFullName('');
       setAcceptPhone('');
+      setAcceptDupMember(null);
       setAcceptRelation('');
       setAcceptEmail('');
       setAcceptPhotoUrl('');
@@ -779,7 +802,7 @@ export default function BillingPage() {
                           >
                             <Eye className="h-3.5 w-3.5" strokeWidth={1.5} />
                           </button>
-                          {Number(inv.dueAmount) > 0 && (
+                          {Number(inv.dueAmount) > 0 && canAcceptPayment && (
                             <button
                               type="button"
                               onClick={() => handleRazorpayOrder(inv.id)}
@@ -1085,28 +1108,21 @@ export default function BillingPage() {
                   placeholder="9876543210"
                   className="w-full rounded-lg border border-[#CDB4DB]/[0.08] bg-[#0A1020] px-3 py-2 text-sm text-[#CDB4DB]"
                 />
-                {acceptPhone.length === 10 &&
-                  (() => {
-                    const dup = members.find(
-                      (m) => (m.phone || '').replace(/\D/g, '').slice(-10) === acceptPhone
-                    );
-                    if (!dup) return null;
-                    return (
-                      <div className="mt-1.5 space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-300">
-                        <p>
-                          Number belongs to <strong>{dup.fullName}</strong> ({dup.memberCode}). Enter relation to share:
-                        </p>
-                        <input
-                          type="text"
-                          required
-                          value={acceptRelation}
-                          onChange={(e) => setAcceptRelation(e.target.value)}
-                          placeholder="Relation (e.g. Brother, Sister, Spouse)"
-                          className="w-full rounded-lg border border-amber-500/30 bg-[#0A1020] px-2.5 py-1.5 text-xs text-[#CDB4DB]"
-                        />
-                      </div>
-                    );
-                  })()}
+                {acceptPhone.length === 10 && acceptDupMember && (
+                  <div className="mt-1.5 space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-300">
+                    <p>
+                      Number belongs to <strong>{acceptDupMember.fullName}</strong> ({acceptDupMember.memberCode}). Enter relation to share:
+                    </p>
+                    <input
+                      type="text"
+                      required
+                      value={acceptRelation}
+                      onChange={(e) => setAcceptRelation(e.target.value)}
+                      placeholder="Relation (e.g. Brother, Sister, Spouse)"
+                      className="w-full rounded-lg border border-amber-500/30 bg-[#0A1020] px-2.5 py-1.5 text-xs text-[#CDB4DB]"
+                    />
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#8996AD] mb-1">
@@ -1718,7 +1734,7 @@ export default function BillingPage() {
                               <span>Edit</span>
                             </button>
                           )}
-                          {refundable > 0 && p.status !== 'REFUNDED' && (
+                          {refundable > 0 && p.status !== 'REFUNDED' && canEditPayment && (
                             <button
                               type="button"
                               onClick={() => {

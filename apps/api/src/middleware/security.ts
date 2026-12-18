@@ -9,7 +9,7 @@ export const corsMiddleware = cors({
   origin: env.CORS_ORIGIN.split(',').map((o) => o.trim()),
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-razorpay-signature'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-razorpay-signature', 'x-gym-id'],
 });
 
 export const apiRateLimiter = rateLimit({

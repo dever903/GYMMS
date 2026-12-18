@@ -74,6 +74,7 @@ const FEATURE_FLAG_MODULES = new Set([
   'activityLog',
   'recycleBin',
   'settings',
+  'biometric',
 ]);
 
 export function hasModulePermission(
@@ -102,19 +103,21 @@ export function hasModulePermission(
 export function getFirstAllowedRoute(user: AuthUser | null | undefined): string {
   if (!user) return '/login';
   if (user.role === 'MEMBER') return '/portal';
-  if (user.role === 'SUPER_ADMIN' || user.role === 'GYM_OWNER') return '/dashboard';
-  const m = user.permissions?.modules;
-  if (!m) return '/dashboard';
-  if (m.dashboardMoney?.view || m.dashboardMembers?.view) return '/dashboard';
-  if (m.members?.view) return '/members';
-  if (m.payments?.view) return '/billing';
-  if (m.enquiries?.view) return '/enquiries';
-  if (m.trainers?.view) return '/trainers';
-  if (m.spend?.view) return '/spend';
-  if (m.plans?.view) return '/plans';
-  if (m.staffAccess?.view) return '/staff-access';
-  if (m.activityLog?.view) return '/activity-log';
-  if (m.settings?.view) return '/settings';
+  if (user.role === 'SUPER_ADMIN') return '/admin';
+  if (hasModulePermission(user, 'dashboardMoney', 'view') || hasModulePermission(user, 'dashboardMembers', 'view')) {
+    return '/dashboard';
+  }
+  if (hasModulePermission(user, 'members', 'view')) return '/members';
+  if (hasModulePermission(user, 'payments', 'view')) return '/billing';
+  if (hasModulePermission(user, 'enquiries', 'view')) return '/enquiries';
+  if (hasModulePermission(user, 'trainers', 'view')) return '/trainers';
+  if (hasModulePermission(user, 'spend', 'view')) return '/spend';
+  if (hasModulePermission(user, 'plans', 'view')) return '/plans';
+  if (hasModulePermission(user, 'biometric', 'view')) return '/biometric';
+  if (hasModulePermission(user, 'staffAccess', 'view')) return '/staff-access';
+  if (hasModulePermission(user, 'activityLog', 'view')) return '/activity-log';
+  if (hasModulePermission(user, 'recycleBin', 'view')) return '/recycle-bin';
+  if (hasModulePermission(user, 'settings', 'view')) return '/settings';
   return '/dashboard';
 }
 

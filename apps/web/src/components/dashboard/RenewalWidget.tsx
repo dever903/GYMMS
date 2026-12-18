@@ -16,6 +16,7 @@ import { DashboardSettings, ExpiringMemberItem } from '@/types/dashboard';
 import { downloadCsv, formatDate } from '@/lib/format';
 import { EmptyState, Skeleton } from '@/components/ui/Status';
 import { useToast } from '@/components/ui/Toast';
+import { useAuth } from '@/lib/auth-context';
 
 export type RenewalTab = 'today' | 'soon' | 'expired';
 
@@ -43,6 +44,8 @@ export function RenewalWidget({
   onRenewMember,
 }: RenewalWidgetProps) {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const hidePhone = Boolean(user?.permissions?.restrictions?.hidePhone);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const rows = useMemo(() => {
@@ -86,7 +89,7 @@ export function RenewalWidget({
     const body = target
       .map((r) => {
         const days = typeof r.daysExpired === 'number' ? -r.daysExpired : r.daysLeft ?? 0;
-        return `"${r.memberCode}","${r.fullName}","${r.phone}","${r.planName}","${formatDate(
+        return `"${r.memberCode}","${r.fullName}","${hidePhone ? '' : r.phone}","${r.planName}","${formatDate(
           r.endDate
         )}",${days}`;
       })
@@ -279,7 +282,7 @@ export function RenewalWidget({
                       {item.fullName}
                     </Link>
                     <p className="text-xs text-[#8996AD] tabular-nums">
-                      {item.memberCode} · {item.phone}
+                      {item.memberCode} · {hidePhone ? `••••••${String(item.phone || '').slice(-4)}` : item.phone}
                     </p>
                   </td>
                   <td className="px-4 py-3 text-[#CDB4DB] dark:text-slate-300">{item.planName}</td>
@@ -297,29 +300,33 @@ export function RenewalWidget({
                         <RefreshCw className="h-3 w-3" strokeWidth={1.5} />
                         <span>Renew</span>
                       </button>
-                      <a
-                        href={`tel:${item.phone}`}
-                        title="Call member"
-                        className="rounded-lg border border-[#CDB4DB]/[0.08] dark:border-slate-700 p-1.5 text-[#8996AD] dark:text-slate-300 hover:bg-[#151F35] dark:hover:bg-slate-800"
-                      >
-                        <Phone className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      </a>
-                      <a
-                        href={getWhatsappUrl(item)}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Send WhatsApp reminder"
-                        className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-1.5 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      </a>
-                      <a
-                        href={`sms:${item.phone}`}
-                        title="Send SMS"
-                        className="rounded-lg border border-[#CDB4DB]/[0.08] dark:border-slate-700 p-1.5 text-[#8996AD] dark:text-slate-300 hover:bg-[#151F35] dark:hover:bg-slate-800"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      </a>
+                      {!hidePhone && (
+                        <>
+                          <a
+                            href={`tel:${item.phone}`}
+                            title="Call member"
+                            className="rounded-lg border border-[#CDB4DB]/[0.08] dark:border-slate-700 p-1.5 text-[#8996AD] dark:text-slate-300 hover:bg-[#151F35] dark:hover:bg-slate-800"
+                          >
+                            <Phone className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          </a>
+                          <a
+                            href={getWhatsappUrl(item)}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Send WhatsApp reminder"
+                            className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-1.5 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          </a>
+                          <a
+                            href={`sms:${item.phone}`}
+                            title="Send SMS"
+                            className="rounded-lg border border-[#CDB4DB]/[0.08] dark:border-slate-700 p-1.5 text-[#8996AD] dark:text-slate-300 hover:bg-[#151F35] dark:hover:bg-slate-800"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          </a>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>

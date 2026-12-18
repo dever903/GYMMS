@@ -254,6 +254,7 @@ export default function MembersPage() {
       await apiFetch(`/members/${archiveTarget.id}`, { method: 'DELETE' });
       toast({ title: 'Member archived', variant: 'success' });
       setArchiveTarget(null);
+      invalidateSync();
       loadMembers();
     } catch (err) {
       toast({
@@ -379,14 +380,16 @@ export default function MembersPage() {
                 title="No members found"
                 description="Try adjusting your search or status filter, or add a new member."
                 action={
-                  <button
-                    type="button"
-                    onClick={openCreateModal}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#ffc8dd] px-3.5 py-2 text-sm font-medium text-[#0A1020] hover:opacity-90"
-                  >
-                    <Plus className="h-4 w-4" strokeWidth={1.5} />
-                    <span>Add member</span>
-                  </button>
+                  canAddMember ? (
+                    <button
+                      type="button"
+                      onClick={openCreateModal}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#ffc8dd] px-3.5 py-2 text-sm font-medium text-[#0A1020] hover:opacity-90"
+                    >
+                      <Plus className="h-4 w-4" strokeWidth={1.5} />
+                      <span>Add member</span>
+                    </button>
+                  ) : undefined
                 }
               />
             </div>

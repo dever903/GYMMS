@@ -312,12 +312,16 @@ router.post(
       }
     }
 
-    const digits = body.phone.replace(/\D/g, '').replace(/^0+/, '');
+    const rawDigits = body.phone.replace(/\D/g, '').replace(/^0+/, '');
+    const digits = rawDigits.length === 12 && rawDigits.startsWith('91') ? rawDigits.slice(-10) : rawDigits;
     if (digits.length !== 10) {
       throw new AppError(400, 'INVALID_PHONE', 'Please enter a valid 10-digit mobile number');
     }
 
     const cleanName = sanitizeText(body.name);
+    if (cleanName.length < 2) {
+      throw new AppError(400, 'INVALID_NAME', 'Please enter a valid name (at least 2 characters)');
+    }
     const cleanMessage = sanitizeText(body.message || '');
     const cleanTime = body.preferredTime ? sanitizeText(body.preferredTime) : '';
     const notesParts = [cleanMessage, cleanTime ? `Preferred time: ${cleanTime}` : ''].filter(Boolean);
