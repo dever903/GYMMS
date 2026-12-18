@@ -12,7 +12,6 @@ import {
   UserCheck,
   Smartphone,
   LogOut,
-  PanelLeft,
   X,
   Dumbbell,
   MessageSquarePlus,
@@ -47,16 +46,19 @@ import { MemberSearchResult } from '@/types/dashboard';
 
 interface NavItem {
   label: string;
+  shortLabel?: string;
   href: string;
   icon: LucideIcon;
   roles?: UserRole[];
   permissionModule?: string;
   newTab?: boolean;
+  desktopOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
   {
     label: 'Dashboard',
+    shortLabel: 'Dashboard',
     href: '/dashboard',
     icon: LayoutDashboard,
     roles: ['GYM_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'ACCOUNTANT'],
@@ -64,6 +66,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     label: 'Members',
+    shortLabel: 'Members',
     href: '/members',
     icon: Users,
     roles: ['GYM_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER'],
@@ -71,6 +74,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     label: 'Currently Running',
+    shortLabel: 'Running',
     href: '/running-members',
     icon: CheckCircle2,
     roles: ['GYM_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER'],
@@ -78,6 +82,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     label: 'Expired Members',
+    shortLabel: 'Expired',
     href: '/expired-members',
     icon: Clock,
     roles: ['GYM_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'TRAINER'],
@@ -153,6 +158,7 @@ const NAV_ITEMS: NavItem[] = [
     roles: ['GYM_OWNER', 'BRANCH_MANAGER'],
     permissionModule: 'settings',
     newTab: true,
+    desktopOnly: true,
   },
   {
     label: 'Super admin',
@@ -270,10 +276,25 @@ export function AppShell({
     return Boolean(m[mod]?.view);
   };
 
+  const isFeatureFlagAllowed = (item?: NavItem): boolean => {
+    if (!item || !user || user.role === 'SUPER_ADMIN' || !user.featureFlags) return true;
+    const flags = user.featureFlags;
+    if (item.href === '/website-builder' && flags.websiteBuilder === false) {
+      return false;
+    }
+    const mod = item.permissionModule;
+    if (!mod) return true;
+    if (mod === 'dashboard') {
+      return flags.dashboardMoney !== false || flags.dashboardMembers !== false;
+    }
+    return flags[mod] !== false;
+  };
+
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (!user?.role) return item.href !== '/admin' && item.href !== '/portal';
     if (user.role === 'SUPER_ADMIN') return item.href === '/admin' || item.roles?.includes('SUPER_ADMIN');
     if (user.role === 'MEMBER') return item.href === '/portal';
+    if (!isFeatureFlagAllowed(item)) return false;
     if (isStaffWithMatrix && item.permissionModule) {
       return canViewModule(item.permissionModule);
     }
@@ -290,7 +311,8 @@ export function AppShell({
   const moduleBlocked =
     Boolean(isStaffWithMatrix && currentNavItem?.permissionModule) &&
     !canViewModule(currentNavItem?.permissionModule);
-  const routeBlocked = roleBlocked || moduleBlocked;
+  const featureBlocked = !isFeatureFlagAllowed(currentNavItem);
+  const routeBlocked = roleBlocked || moduleBlocked || featureBlocked;
   const canAccessSettings = visibleNav.some((item) => item.href === '/settings');
   const hidePhone = Boolean(user?.permissions?.restrictions?.hidePhone);
 
@@ -333,7 +355,7 @@ export function AppShell({
   const isNavActive = (href: string) =>
     pathname === href || (href !== '/dashboard' && pathname.startsWith(`${href}/`));
 
-  const primaryMobileNav = visibleNav.slice(0, 4);
+  const primaryMobileNav = visibleNav.filter((item) => !item.desktopOnly).slice(0, 4);
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#151F35] text-[#CDB4DB] border-r border-[#CDB4DB]/[0.08]">
@@ -374,6 +396,8 @@ export function AppShell({
           const Icon = item.icon;
           const active = isNavActive(item.href);
 
+          const displayClass = item.desktopOnly ? 'hidden lg:flex' : 'flex';
+
   if (item.newTab) {
     return (
       <a
@@ -385,7 +409,7 @@ export function AppShell({
           prepareWebsiteBuilderHandoff();
           setMobileOpen(false);
         }}
-        className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
+        className={`${displayClass} items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
           active
             ? 'bg-[#ffc8dd] text-[#0A1020] font-medium'
             : 'text-[#8996AD] hover:bg-[#1B2942] hover:text-[#CDB4DB]'
@@ -403,7 +427,7 @@ export function AppShell({
               href={item.href}
               prefetch={true}
               onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
+              className={`${displayClass} items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
                 active
                   ? 'bg-[#ffc8dd] text-[#0A1020] font-medium'
                   : 'text-[#8996AD] hover:bg-[#1B2942] hover:text-[#CDB4DB]'
@@ -417,8 +441,19 @@ export function AppShell({
       </nav>
 
       <div className="space-y-2 border-t border-[#CDB4DB]/[0.08] p-3">
-        <div className="lg:hidden">
+        <div className="lg:hidden space-y-2">
           <InstallAppButton variant="compact" className="w-full justify-center py-2" />
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              logout();
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-sm font-medium text-rose-400 hover:bg-rose-500/15 transition-colors"
+          >
+            <LogOut className="h-4 w-4" strokeWidth={1.5} />
+            <span>Sign out</span>
+          </button>
         </div>
         <div className="flex items-center justify-between gap-2 rounded-xl bg-[#1B2942] border border-[#CDB4DB]/[0.08] px-3 py-2.5">
           <div className="min-w-0">
@@ -554,17 +589,6 @@ export function AppShell({
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => setMobileOpen((v) => !v)}
-              aria-expanded={mobileOpen}
-              className="key-press inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#CDB4DB]/[0.08] px-2.5 py-2 text-[#8996AD] hover:bg-[#1B2942] lg:hidden"
-              aria-label="Toggle workspace navigation"
-            >
-              <PanelLeft className="h-4 w-4 shrink-0" />
-              <span className="text-xs font-medium">Nav</span>
-            </button>
-
             <button
               type="button"
               onClick={goBack}
@@ -836,8 +860,8 @@ export function AppShell({
                   }`}
                 >
                   <Icon className="h-5 w-5 shrink-0" strokeWidth={active ? 2 : 1.5} />
-                  <span className="max-w-full truncate text-[11px] font-medium leading-none">
-                    {item.label}
+                  <span className="max-w-full whitespace-nowrap text-[11px] font-medium leading-none">
+                    {item.shortLabel || item.label}
                   </span>
                 </a>
               );
@@ -853,8 +877,8 @@ export function AppShell({
                 }`}
               >
                 <Icon className="h-5 w-5 shrink-0" strokeWidth={active ? 2 : 1.5} />
-                <span className="max-w-full truncate text-[11px] font-medium leading-none">
-                  {item.label}
+                <span className="max-w-full whitespace-nowrap text-[11px] font-medium leading-none">
+                  {item.shortLabel || item.label}
                 </span>
               </Link>
             );

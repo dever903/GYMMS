@@ -47,6 +47,7 @@ export interface AuthUser {
   isVerified?: boolean;
   emailVerified?: boolean;
   permissions?: StaffPermissions | null;
+  featureFlags?: Record<string, boolean> | null;
 }
 
 interface AuthContextValue {
@@ -60,13 +61,36 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+const FEATURE_FLAG_MODULES = new Set([
+  'dashboardMoney',
+  'dashboardMembers',
+  'enquiries',
+  'members',
+  'plans',
+  'payments',
+  'spend',
+  'trainers',
+  'staffAccess',
+  'activityLog',
+  'recycleBin',
+  'settings',
+]);
+
 export function hasModulePermission(
   user: AuthUser | null | undefined,
   module: string,
   action: 'view' | 'add' | 'edit' | 'delete' | 'export' | 'restore' = 'view'
 ): boolean {
   if (!user) return false;
-  if (user.role === 'SUPER_ADMIN' || user.role === 'GYM_OWNER') return true;
+  if (user.role === 'SUPER_ADMIN') return true;
+  if (
+    user.featureFlags &&
+    FEATURE_FLAG_MODULES.has(module) &&
+    user.featureFlags[module] === false
+  ) {
+    return false;
+  }
+  if (user.role === 'GYM_OWNER') return true;
   if (user.role === 'MEMBER') return false;
   if (user.permissions?.modules) {
     return Boolean(user.permissions.modules[module]?.[action]);

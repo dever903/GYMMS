@@ -67,6 +67,7 @@ interface MembersTabProps {
   onOpenSettings: () => void;
   onRenewMember: (item: ExpiringMemberItem) => void;
   onRefresh: () => void;
+  showEnquiries?: boolean;
   loading?: boolean;
 }
 
@@ -85,6 +86,7 @@ export function MembersTab({
   onOpenSettings,
   onRenewMember,
   onRefresh,
+  showEnquiries = true,
   loading,
 }: MembersTabProps) {
   const k = data?.kpis;
@@ -248,12 +250,14 @@ export function MembersTab({
       </div>
 
       {/* Latest Enquiries (full width, Birthdays removed) */}
-      <EnquiriesWidget
-        enquiries={enquiries}
-        plans={plans}
-        loading={loading}
-        onRefresh={onRefresh}
-      />
+      {showEnquiries && (
+        <EnquiriesWidget
+          enquiries={enquiries}
+          plans={plans}
+          loading={loading}
+          onRefresh={onRefresh}
+        />
+      )}
     </div>
   );
 }

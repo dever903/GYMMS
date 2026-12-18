@@ -12,7 +12,7 @@ import {
   verifyGymSecurityCode,
 } from '../lib/luxury-store';
 import { prisma } from '../lib/prisma';
-import { getOrCreateGymCodeEntry } from '../lib/superadmin-store';
+import { getGymFeatureFlags, getOrCreateGymCodeEntry } from '../lib/superadmin-store';
 import { requireAuth } from '../middleware/auth';
 import { authRateLimiter } from '../middleware/security';
 import { recordAuditLog } from '../utils/audit';
@@ -393,6 +393,10 @@ router.post(
           branchId: user.branchId,
           isEmailVerified: user.isEmailVerified,
           permissions: staffAccess?.permissions ?? null,
+          featureFlags:
+            user.gymId && user.role !== 'SUPER_ADMIN'
+              ? getGymFeatureFlags(user.gymId).modules
+              : null,
           gym: user.gym ? { id: user.gym.id, name: user.gym.name, slug: user.gym.slug } : null,
           branch: user.branch ? { id: user.branch.id, name: user.branch.name } : null,
         },
@@ -579,6 +583,10 @@ router.get(
         user: {
           ...user,
           permissions: staffAccess?.permissions ?? null,
+          featureFlags:
+            user.gymId && user.role !== 'SUPER_ADMIN'
+              ? getGymFeatureFlags(user.gymId).modules
+              : null,
           gymAccess,
         },
       },

@@ -45,8 +45,16 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const { reduceAnimations } = useMotionPrefs();
   const { pushUrl } = useNavHistory();
-  const canViewMoney = hasModulePermission(user, 'dashboardMoney', 'view');
-  const canViewMembers = hasModulePermission(user, 'dashboardMembers', 'view');
+  const canViewMoney =
+    user?.featureFlags?.dashboardMoney !== false &&
+    hasModulePermission(user, 'dashboardMoney', 'view');
+  const canViewMembers =
+    user?.featureFlags?.dashboardMembers !== false &&
+    hasModulePermission(user, 'dashboardMembers', 'view');
+  const canViewEnquiries =
+    user?.role !== 'MEMBER' &&
+    user?.featureFlags?.enquiries !== false &&
+    hasModulePermission(user, 'enquiries', 'view');
   const [activeTab, setActiveTab] = useState<'money' | 'members'>('money');
   const [prevSubtab, setPrevSubtab] = useState<'money' | 'members' | null>(null);
 
@@ -116,7 +124,11 @@ export default function DashboardPage() {
             apiFetch<{ expiredMembers: ExpiringMemberItem[] }>(
               `/dashboard/members/expired?days=${settings.expiredLookbackDays}`
             ),
-            apiFetch<{ enquiries: EnquiryItem[] }>('/dashboard/enquiries'),
+            canViewEnquiries
+              ? apiFetch<{ enquiries: EnquiryItem[] }>('/dashboard/enquiries').catch(() => ({
+                  enquiries: [] as EnquiryItem[],
+                }))
+              : Promise.resolve({ enquiries: [] as EnquiryItem[] }),
             apiFetch<{ plans: PlanOption[] }>('/plans?isActive=true'),
           ]);
 
@@ -157,6 +169,7 @@ export default function DashboardPage() {
       settings.expiredLookbackDays,
       canViewMoney,
       canViewMembers,
+      canViewEnquiries,
     ]
   );
 
@@ -325,6 +338,7 @@ export default function DashboardPage() {
                 })
               }
               onRefresh={() => loadDashboard(true)}
+              showEnquiries={canViewEnquiries}
               loading={loading}
             />
           )}
