@@ -292,12 +292,12 @@ async function handleExpiredMembersList(req: any, res: any) {
       where: { gymId, status: { not: 'ARCHIVED' } },
       include: {
         memberships: {
+          where: { status: { not: 'CANCELLED' } },
           orderBy: { endDate: 'desc' },
-          take: 5,
           include: { plan: { select: { id: true, name: true, price: true, durationDays: true, planType: true } } },
         },
         invoices: {
-          where: { dueAmount: { gt: 0 }, status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] } },
+          where: { status: { notIn: ['CANCELLED', 'REFUNDED'] } },
           select: { dueAmount: true, paidAmount: true },
         },
         payments: {
@@ -379,14 +379,13 @@ router.get(
       where: { gymId, status: { not: 'ARCHIVED' } },
       include: {
         memberships: {
+          where: { status: { not: 'CANCELLED' } },
           orderBy: { endDate: 'desc' },
-          take: 5,
           include: { plan: { select: { id: true, name: true, durationDays: true, price: true } } },
         },
         invoices: {
           where: { status: { notIn: ['CANCELLED', 'REFUNDED'] } },
           orderBy: { issuedAt: 'desc' },
-          take: 5,
           select: { paidAmount: true, dueAmount: true, totalAmount: true },
         },
       },
@@ -580,7 +579,7 @@ router.post(
 
     const created = await prisma.$transaction(async (tx) => {
       const dobClean = emptyToUndef(body.dateOfBirth);
-      const member = await tx.member.create({
+      let member = await tx.member.create({
         data: {
           gymId,
           branchId: branch.id,
@@ -624,21 +623,6 @@ router.post(
         const startDate = startStr ? new Date(startStr) : new Date();
         const endDate = endStr ? new Date(endStr) : addDays(startDate, plan.durationDays);
 
-        membership = await tx.memberMembership.create({
-          data: {
-            gymId,
-            branchId: branch.id,
-            memberId: member.id,
-            planId: plan.id,
-            status: 'ACTIVE',
-            startDate,
-            endDate,
-            sessionsTotal: plan.sessionLimit,
-            priceAtPurchase: plan.price,
-          },
-          include: { plan: true },
-        });
-
         const subtotal = Number(plan.price);
         const discount = Math.min(subtotal, body.discount ?? 0);
         const taxable = Math.max(0, subtotal - discount);
@@ -650,6 +634,28 @@ router.post(
         const invStatus: InvoiceStatus =
           dueAmount <= 0 ? 'PAID' : paidNow > 0 ? 'PARTIALLY_PAID' : 'ISSUED';
         const invNum = `INV-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+        membership = await tx.memberMembership.create({
+          data: {
+            gymId,
+            branchId: branch.id,
+            memberId: member.id,
+            planId: plan.id,
+            status: dueAmount > 0 ? 'PENDING' : 'ACTIVE',
+            startDate,
+            endDate,
+            sessionsTotal: plan.sessionLimit,
+            priceAtPurchase: plan.price,
+          },
+          include: { plan: true },
+        });
+
+        if (dueAmount > 0 && paidNow === 0) {
+          member = await tx.member.update({
+            where: { id: member.id },
+            data: { status: 'EXPIRED' },
+          });
+        }
 
         invoice = await tx.invoice.create({
           data: {
@@ -1246,13 +1252,24 @@ async function handleRenewOrAssign(req: any, res: any) {
   const endDate = body.endDate ? new Date(body.endDate) : addDays(startDate, plan.durationDays);
 
   const result = await prisma.$transaction(async (tx) => {
+    let payment = null;
+    const subtotal = Number(plan.price);
+    const discount = Math.min(subtotal, body.discount);
+    const taxable = Math.max(0, subtotal - discount);
+    const gstRate = Number(plan.gstRate);
+    const gstAmount = Number(((taxable * gstRate) / 100).toFixed(2));
+    const totalAmount = Number((taxable + gstAmount).toFixed(2));
+    const paidNow = Math.min(totalAmount, body.paidAmount ?? 0);
+    const dueAmount = Math.max(0, Number((totalAmount - paidNow).toFixed(2)));
+    const hasInvoiceDue = Boolean(body.createInvoice && dueAmount > 0);
+
     const membership = await tx.memberMembership.create({
       data: {
         gymId: member.gymId,
         branchId: member.branchId,
         memberId: member.id,
         planId: plan.id,
-        status: 'ACTIVE',
+        status: hasInvoiceDue ? 'PENDING' : 'ACTIVE',
         startDate,
         endDate,
         sessionsTotal: plan.sessionLimit,
@@ -1264,19 +1281,10 @@ async function handleRenewOrAssign(req: any, res: any) {
 
     await tx.member.update({
       where: { id: member.id },
-      data: { status: 'ACTIVE' },
+      data: { status: hasInvoiceDue ? (paidNow > 0 ? 'ACTIVE' : 'EXPIRED') : 'ACTIVE' },
     });
 
     let invoice = null;
-    let payment = null;
-    const subtotal = Number(plan.price);
-    const discount = Math.min(subtotal, body.discount);
-    const taxable = Math.max(0, subtotal - discount);
-    const gstRate = Number(plan.gstRate);
-    const gstAmount = Number(((taxable * gstRate) / 100).toFixed(2));
-    const totalAmount = Number((taxable + gstAmount).toFixed(2));
-    const paidNow = Math.min(totalAmount, body.paidAmount ?? 0);
-    const dueAmount = Math.max(0, Number((totalAmount - paidNow).toFixed(2)));
 
     if (body.createInvoice) {
       const invStatus: InvoiceStatus =
@@ -1389,6 +1397,9 @@ router.post(
       if (invoice.status === 'CANCELLED' || invoice.status === 'REFUNDED') {
         throw new AppError(400, 'INVALID_INVOICE_STATUS', 'Cannot collect due for cancelled/refunded invoice');
       }
+      if (body.amount > Number(invoice.dueAmount) + 0.01) {
+        throw new AppError(400, 'OVERPAYMENT_NOT_ALLOWED', 'Amount exceeds pending due');
+      }
 
       const payment = await tx.payment.create({
         data: {
@@ -1427,7 +1438,23 @@ router.post(
             });
           }
         }
-        if (member.status === 'EXPIRED') {
+        const remainingUnpaid = await tx.invoice.count({
+          where: {
+            memberId: member.id,
+            gymId: invoice.gymId,
+            dueAmount: { gt: 0 },
+            status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] },
+          },
+        });
+        const activeMembership = await tx.memberMembership.findFirst({
+          where: {
+            memberId: member.id,
+            gymId: invoice.gymId,
+            status: 'ACTIVE',
+            endDate: { gte: todayStart },
+          },
+        });
+        if (remainingUnpaid === 0 && activeMembership && member.status === 'EXPIRED') {
           await tx.member.update({
             where: { id: member.id },
             data: { status: 'ACTIVE' },

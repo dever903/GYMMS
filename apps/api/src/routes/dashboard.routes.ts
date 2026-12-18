@@ -918,33 +918,58 @@ async function handleExpired(req: any, res: any) {
   const lookbackDays = Math.min(180, Math.max(1, Number(req.query.days) || settings.expiredLookbackDays));
   const now = new Date();
   const windows = getIstExpiryWindows(settings.expiringSoonDays, lookbackDays, now);
+  const todayStartMs = getIstDayBounds(now).start.getTime();
+  const expiredStartMs = windows.expiredStart.getTime();
 
-  const rows = await prisma.memberMembership.findMany({
-    where: {
-      gymId,
-      status: { in: ['EXPIRED', 'ACTIVE'] },
-      endDate: { gte: windows.expiredStart, lte: windows.expiredThresholdEnd },
-    },
-    orderBy: { endDate: 'desc' },
+  const members = await prisma.member.findMany({
+    where: { gymId, status: { not: 'ARCHIVED' } },
     include: {
-      member: { select: { id: true, fullName: true, memberCode: true, phone: true, email: true } },
-      plan: { select: { id: true, name: true, price: true } },
+      memberships: {
+        where: { status: { not: 'CANCELLED' } },
+        orderBy: { endDate: 'desc' },
+        include: {
+          plan: { select: { id: true, name: true, price: true, durationDays: true, planType: true } },
+        },
+      },
+      invoices: {
+        where: { status: { notIn: ['CANCELLED', 'REFUNDED'] } },
+        select: { dueAmount: true, paidAmount: true, status: true },
+      },
+      payments: {
+        where: { status: 'COMPLETED' },
+        select: { paidAt: true, amount: true, status: true },
+      },
     },
   });
 
-  const expiredMembers = rows.map((ms) => ({
-    membershipId: ms.id,
-    memberId: ms.memberId,
-    memberCode: ms.member.memberCode,
-    fullName: ms.member.fullName,
-    phone: ms.member.phone,
-    email: ms.member.email,
-    planId: ms.planId,
-    planName: ms.plan.name,
-    planPrice: Number(ms.plan.price),
-    endDate: ms.endDate,
-    daysExpired: Math.max(1, -diffIstDays(ms.endDate, now)),
-  }));
+  const expiredMembers = members
+    .map((m) => ({ m, c: classifyMember(m, { now }) }))
+    .filter(({ c }) => {
+      if (!c.isExpired || c.isFrozen || !c.latestMembership) return false;
+      const endMs = new Date(c.latestMembership.endDate).getTime();
+      return endMs >= expiredStartMs && endMs < todayStartMs;
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.c.latestMembership!.endDate).getTime() -
+        new Date(a.c.latestMembership!.endDate).getTime()
+    )
+    .map(({ m, c }) => {
+      const ms = c.latestMembership!;
+      return {
+        membershipId: ms.id,
+        memberId: m.id,
+        memberCode: m.memberCode,
+        fullName: m.fullName,
+        phone: m.phone,
+        email: m.email,
+        planId: ms.planId,
+        planName: ms.plan?.name ?? '',
+        planPrice: Number(ms.plan?.price ?? 0),
+        endDate: ms.endDate,
+        daysExpired: c.daysExpired ?? Math.max(1, -diffIstDays(ms.endDate, now)),
+      };
+    });
 
   res.json({
     success: true,

@@ -388,7 +388,15 @@ async function handleRecordInvoicePayment(
           status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] },
         },
       });
-      if (remainingUnpaid === 0) {
+      const activeMembership = await tx.memberMembership.findFirst({
+        where: {
+          memberId: invoice.memberId,
+          gymId: invoice.gymId,
+          status: 'ACTIVE',
+          endDate: { gte: todayStart },
+        },
+      });
+      if (remainingUnpaid === 0 && activeMembership) {
         await tx.member.update({
           where: { id: invoice.memberId },
           data: { status: 'ACTIVE' },
@@ -803,7 +811,23 @@ router.post(
               });
             }
           }
-          if (member.status === 'EXPIRED') {
+          const remainingUnpaid = await tx.invoice.count({
+            where: {
+              memberId: member.id,
+              gymId,
+              dueAmount: { gt: 0 },
+              status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] },
+            },
+          });
+          const activeMembership = await tx.memberMembership.findFirst({
+            where: {
+              memberId: member.id,
+              gymId,
+              status: 'ACTIVE',
+              endDate: { gte: todayStart },
+            },
+          });
+          if (remainingUnpaid === 0 && activeMembership && member.status === 'EXPIRED') {
             await tx.member.update({
               where: { id: member.id },
               data: { status: 'ACTIVE' },
@@ -837,16 +861,24 @@ router.post(
       const dueAmount = Math.max(0, Number((totalAmount - paidAmount).toFixed(2)));
       const invoiceNumber = `INV-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
+      const todayStart = getIstDayBounds(new Date()).start;
       let membershipId: string | null = null;
       const isCompleteFeePaid = isPaid && dueAmount <= 0;
+      let isActiveWindow = false;
       if (selectedPlan) {
         const mStart = body.planStartDate ? parseIstDateNoon(body.planStartDate) : paidAtDate;
         const mEnd = body.planEndDate
           ? parseIstDateNoon(body.planEndDate)
           : addDays(mStart, selectedPlan.durationDays);
+        isActiveWindow = mEnd.getTime() >= todayStart.getTime();
         if (isCompleteFeePaid) {
           await tx.memberMembership.updateMany({
-            where: { memberId: member.id, gymId, status: 'ACTIVE' },
+            where: {
+              memberId: member.id,
+              gymId,
+              status: 'ACTIVE',
+              endDate: { gte: mStart },
+            },
             data: { status: 'EXPIRED' },
           });
         }
@@ -859,18 +891,22 @@ router.post(
             priceAtPurchase: planPrice,
             startDate: mStart,
             endDate: mEnd,
-            status: isCompleteFeePaid ? 'ACTIVE' : 'PENDING',
+            status: isCompleteFeePaid
+              ? isActiveWindow
+                ? 'ACTIVE'
+                : 'EXPIRED'
+              : 'PENDING',
           },
         });
         membershipId = createdMem.id;
       }
 
-      if (isCompleteFeePaid && member.status !== 'ACTIVE') {
+      if (((isCompleteFeePaid && isActiveWindow) || (paidAmount > 0 && dueAmount > 0)) && member.status !== 'ACTIVE') {
         await tx.member.update({
           where: { id: member.id },
           data: { status: 'ACTIVE' },
         });
-      } else if (!isCompleteFeePaid && dueAmount > 0 && member.status !== 'FROZEN') {
+      } else if (paidAmount === 0 && dueAmount > 0 && member.status !== 'FROZEN') {
         await tx.member.update({
           where: { id: member.id },
           data: { status: 'EXPIRED' },

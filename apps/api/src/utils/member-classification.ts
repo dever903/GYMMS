@@ -26,6 +26,7 @@ export interface ClassifiableMember {
     dueAmount?: unknown;
     paidAmount?: unknown;
     totalAmount?: unknown;
+    status?: string;
     issuedAt?: Date | string;
     payments?: Array<{ paidAt?: Date | string; status?: string; amount?: unknown }>;
   }>;
@@ -145,11 +146,14 @@ export function classifyMember(
   const latest = nonCancelled[0] ?? null;
   const isFrozen = member.status === 'FROZEN' || latest?.status === 'FROZEN';
 
-  const invoiceDue = (member.invoices ?? []).reduce(
+  const activeInvoices = (member.invoices ?? []).filter(
+    (inv) => inv.status !== 'CANCELLED' && inv.status !== 'REFUNDED'
+  );
+  const invoiceDue = activeInvoices.reduce(
     (s, inv) => s + Number(inv.dueAmount ?? 0),
     0
   );
-  const paidAmount = (member.invoices ?? []).reduce(
+  const paidAmount = activeInvoices.reduce(
     (s, inv) => s + Number(inv.paidAmount ?? 0),
     0
   );

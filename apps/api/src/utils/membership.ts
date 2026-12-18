@@ -1,6 +1,7 @@
 /**
  * Pure date and membership calculation utilities.
  */
+import { getIstDayBounds } from './ist-date';
 
 export function addDays(date: Date, days: number): Date {
   const result = new Date(date.getTime());
@@ -42,8 +43,9 @@ export function computeRenewalDates(
   durationDays: number,
   now: Date = new Date()
 ): { startDate: Date; endDate: Date } {
+  const { start: todayStart } = getIstDayBounds(now);
   const startDate =
-    currentEndDate && currentEndDate.getTime() > now.getTime() ? currentEndDate : now;
+    currentEndDate && currentEndDate.getTime() >= todayStart.getTime() ? currentEndDate : now;
   const endDate = computeEndDate(startDate, durationDays);
   return { startDate, endDate };
 }
